@@ -18,6 +18,7 @@ NSString * const PulselineMetricsDidUpdateNotification = @"PulselineMetricsDidUp
     DiskMetrics *_diskMetrics;
     GPUMetrics *_gpuMetrics;
     BatteryMetrics *_batteryMetrics;
+    ProcessMetrics *_processMetrics;
     PulselineRingBuffer *_cpuHistory;
     PulselineRingBuffer *_ramHistory;
     PulselineRingBuffer *_gpuHistory;
@@ -44,6 +45,7 @@ NSString * const PulselineMetricsDidUpdateNotification = @"PulselineMetricsDidUp
         _diskMetrics = [[DiskMetrics alloc] init];
         _gpuMetrics = [[GPUMetrics alloc] init];
         _batteryMetrics = [[BatteryMetrics alloc] init];
+        _processMetrics = [[ProcessMetrics alloc] init];
         _cpuHistory = [[PulselineRingBuffer alloc] initWithCapacity:60];
         _ramHistory = [[PulselineRingBuffer alloc] initWithCapacity:60];
         _gpuHistory = [[PulselineRingBuffer alloc] initWithCapacity:60];
@@ -68,6 +70,10 @@ NSString * const PulselineMetricsDidUpdateNotification = @"PulselineMetricsDidUp
     _fullScanEnabled = fullScanEnabled;
     if (fullScanEnabled && _running) {
         [self refreshNow];
+    } else if (!fullScanEnabled) {
+        dispatch_async(_workQueue, ^{
+            [self->_processMetrics resetBaseline];
+        });
     }
 }
 
@@ -117,11 +123,11 @@ NSString * const PulselineMetricsDidUpdateNotification = @"PulselineMetricsDidUp
 
     __weak typeof(self) weakSelf = self;
     dispatch_async(_workQueue, ^{
-        [weakSelf sampleOnWorkQueueCPU:needCPU ram:needRAM net:needNet disk:needDisk gpu:needGPU batt:needBatt];
+        [weakSelf sampleOnWorkQueueCPU:needCPU ram:needRAM net:needNet disk:needDisk gpu:needGPU batt:needBatt proc:full];
     });
 }
 
-- (void)sampleOnWorkQueueCPU:(BOOL)needCPU ram:(BOOL)needRAM net:(BOOL)needNet disk:(BOOL)needDisk gpu:(BOOL)needGPU batt:(BOOL)needBatt {
+- (void)sampleOnWorkQueueCPU:(BOOL)needCPU ram:(BOOL)needRAM net:(BOOL)needNet disk:(BOOL)needDisk gpu:(BOOL)needGPU batt:(BOOL)needBatt proc:(BOOL)needProc {
     if (_isSampling) return;
     _isSampling = YES;
 
@@ -131,6 +137,7 @@ NSString * const PulselineMetricsDidUpdateNotification = @"PulselineMetricsDidUp
     DiskReading *disk = needDisk ? [_diskMetrics sample] : nil;
     GPUReading *gpu = needGPU ? [_gpuMetrics sample] : nil;
     BatteryReading *batt = needBatt ? [_batteryMetrics sample] : nil;
+    ProcessReading *proc = needProc ? [_processMetrics sample] : nil;
 
     if (cpu) [_cpuHistory appendValue:cpu.totalPercent];
     if (mem) [_ramHistory appendValue:mem.usedPercent];
@@ -147,6 +154,7 @@ NSString * const PulselineMetricsDidUpdateNotification = @"PulselineMetricsDidUp
     snap.disk = disk;
     snap.gpu = gpu;
     snap.battery = batt;
+    snap.processes = proc;
     snap.cpuHistory = _cpuHistory.values;
     snap.ramHistory = _ramHistory.values;
     snap.gpuHistory = _gpuHistory.values;

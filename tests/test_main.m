@@ -5,6 +5,7 @@
 #import "DiskMetrics.h"
 #import "GPUMetrics.h"
 #import "BatteryMetrics.h"
+#import "ProcessMetrics.h"
 #import "RingBuffer.h"
 #import "Prefs.h"
 #include <math.h>
@@ -187,6 +188,57 @@ static void testBattery(void) {
           "Missing smartBattery keys handled safely");
 }
 
+static void testProcesses(void) {
+    // 1. mach_timebase_info conversion with numer != denom (Apple Silicon 125/3)
+    double ns = PulselineMachTicksToNanoseconds(24000, 125, 3);
+    CHECK_NEAR(ns, 1000000.0, 0.1, "mach ticks to ns (125/3)");
+
+    // 2. Helper grouping into parent .app bundle
+    NSString *helperPath = @"/Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Helpers/Google Chrome Helper.app/Contents/MacOS/Google Chrome Helper";
+    NSString *parent = PulselineParentAppBundlePath(helperPath);
+    CHECK([parent isEqualToString:@"/Applications/Google Chrome.app"], "Helper collapses to parent .app");
+    CHECK(PulselineParentAppBundlePath(@"/usr/bin/yes") == nil, "CLI tool has no .app parent");
+
+    // 3. Top-5 sorting and aggregation
+    NSMutableArray<AppProcessSummary *> *items = [NSMutableArray array];
+    for (int i = 1; i <= 7; i++) {
+        AppProcessSummary *a = [[AppProcessSummary alloc] init];
+        a.groupKey = [NSString stringWithFormat:@"app%d", i];
+        a.displayName = [NSString stringWithFormat:@"App%d", i];
+        a.cpuPercent = (double)(i * 10);
+        a.memoryBytes = (uint64_t)(8 - i) * 1000000ULL;
+        [items addObject:a];
+    }
+    // Add a helper for App7 to verify aggregation
+    AppProcessSummary *helper7 = [[AppProcessSummary alloc] init];
+    helper7.groupKey = @"app7";
+    helper7.displayName = @"App7";
+    helper7.cpuPercent = 5.0;
+    helper7.memoryBytes = 500000ULL;
+    [items addObject:helper7];
+
+    NSArray<AppProcessSummary *> *topCPU = nil;
+    NSArray<AppProcessSummary *> *topRAM = nil;
+    PulselineAggregateAndSortTopApps(items, 5, &topCPU, &topRAM);
+    CHECK(topCPU.count == 5, "topCPU capped at 5");
+    CHECK(topRAM.count == 5, "topRAM capped at 5");
+    CHECK([topCPU[0].groupKey isEqualToString:@"app7"], "topCPU[0] is app7");
+    CHECK_NEAR(topCPU[0].cpuPercent, 75.0, 0.01, "app7 CPU aggregated to 75%");
+    CHECK([topRAM[0].groupKey isEqualToString:@"app1"], "topRAM[0] is app1");
+
+    // 4. Protected process blocklist
+    uid_t me = 501;
+    pid_t selfPid = 9999;
+    CHECK(PulselineIsQuitProtected(@"com.apple.finder", @"Finder", NSApplicationActivationPolicyRegular, me, me, 200, selfPid), "Finder protected");
+    CHECK(PulselineIsQuitProtected(@"com.apple.dock", @"Dock", NSApplicationActivationPolicyRegular, me, me, 201, selfPid), "Dock protected");
+    CHECK(PulselineIsQuitProtected(@"com.apple.WindowServer", @"WindowServer", NSApplicationActivationPolicyProhibited, 88, me, 150, selfPid), "WindowServer protected");
+    CHECK(PulselineIsQuitProtected(@"com.apple.loginwindow", @"loginwindow", NSApplicationActivationPolicyProhibited, me, me, 160, selfPid), "loginwindow protected");
+    CHECK(PulselineIsQuitProtected(@"io.github.tikacrazy.pulseline", @"Pulseline", NSApplicationActivationPolicyAccessory, me, me, selfPid, selfPid), "Self protected");
+    CHECK(PulselineIsQuitProtected(@"com.example.daemon", @"daemon", NSApplicationActivationPolicyProhibited, me, me, 300, selfPid), "Non-Regular/Accessory protected");
+    CHECK(PulselineIsQuitProtected(@"com.example.rootapp", @"RootApp", NSApplicationActivationPolicyRegular, 0, me, 301, selfPid), "Root UID protected");
+    CHECK(!PulselineIsQuitProtected(@"com.apple.TextEdit", @"TextEdit", NSApplicationActivationPolicyRegular, me, me, 302, selfPid), "TextEdit allowed");
+}
+
 static void testHardware(void) {
     CPUMetrics *cm = [[CPUMetrics alloc] init];
     [cm sample];
@@ -207,6 +259,12 @@ static void testHardware(void) {
     DiskMetrics *dm = [[DiskMetrics alloc] init];
     DiskReading *disk = [dm sample];
     CHECK(disk != nil && disk.rootTotalBytes > 0 && disk.volumes.count > 0, "Hardware Disk reading valid");
+
+    ProcessMetrics *pm = [[ProcessMetrics alloc] init];
+    [pm sample];
+    usleep(200000);
+    ProcessReading *proc = [pm sample];
+    CHECK(proc != nil && proc.topCPUApps.count > 0 && proc.topRAMApps.count > 0, "Hardware Process reading valid");
 }
 
 int main(int argc, const char *argv[]) {
@@ -218,6 +276,7 @@ int main(int argc, const char *argv[]) {
         testNetwork();
         testDiskAndGPU();
         testBattery();
+        testProcesses();
         if (!unitOnly) {
             testHardware();
         }

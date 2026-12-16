@@ -178,6 +178,102 @@
     return card;
 }
 
+- (void)onOpenActivityMonitor:(id)sender {
+    NSURL *url = [NSURL fileURLWithPath:@"/System/Applications/Utilities/Activity Monitor.app"];
+    [[NSWorkspace sharedWorkspace] openApplicationAtURL:url
+                                          configuration:[NSWorkspaceOpenConfiguration configuration]
+                                      completionHandler:nil];
+}
+
+- (void)onQuitAppClicked:(NSButton *)sender {
+    pid_t pid = (pid_t)sender.tag;
+    if (pid <= 1 || pid == getpid()) return;
+    NSRunningApplication *app = [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
+    if (!app) return;
+
+    BOOL force = (([NSEvent modifierFlags] & NSEventModifierFlagOption) != 0);
+    if (PulselineIsQuitProtected(app.bundleIdentifier,
+                                 app.localizedName,
+                                 (NSInteger)app.activationPolicy,
+                                 getuid(),
+                                 getuid(),
+                                 app.processIdentifier,
+                                 getpid())) {
+        return;
+    }
+
+    if (force) {
+        NSAlert *alert = [[NSAlert alloc] init];
+        alert.alertStyle = NSAlertStyleWarning;
+        alert.messageText = [NSString stringWithFormat:L(@"Force quit “%@”?"), app.localizedName ?: L(@"App")];
+        alert.informativeText = L(@"Unsaved changes in this app may be lost.");
+        [alert addButtonWithTitle:L(@"Force Quit")];
+        [alert addButtonWithTitle:L(@"Cancel")];
+        if ([alert runModal] == NSAlertFirstButtonReturn) {
+            [app forceTerminate];
+        }
+    } else {
+        [app terminate];
+    }
+}
+
+- (NSView *)makeProcessRow:(AppProcessSummary *)app metricText:(NSString *)metricText {
+    NSView *row = [[NSView alloc] init];
+    row.translatesAutoresizingMaskIntoConstraints = NO;
+    [row.widthAnchor constraintEqualToConstant:296].active = YES;
+    [row.heightAnchor constraintEqualToConstant:22].active = YES;
+
+    NSImageView *iv = [[NSImageView alloc] init];
+    iv.translatesAutoresizingMaskIntoConstraints = NO;
+    iv.imageScaling = NSImageScaleProportionallyDown;
+    iv.image = app.icon ?: [NSImage imageWithSystemSymbolName:@"app" accessibilityDescription:nil];
+    [iv.widthAnchor constraintEqualToConstant:16].active = YES;
+    [iv.heightAnchor constraintEqualToConstant:16].active = YES;
+
+    NSTextField *nameLbl = [self makeLabel:app.displayName size:11.5 weight:NSFontWeightRegular color:[NSColor labelColor]];
+    NSTextField *valLbl = [self makeLabel:metricText size:11.5 weight:NSFontWeightMedium color:[NSColor secondaryLabelColor]];
+    valLbl.alignment = NSTextAlignmentRight;
+    nameLbl.translatesAutoresizingMaskIntoConstraints = NO;
+    valLbl.translatesAutoresizingMaskIntoConstraints = NO;
+
+    [row addSubview:iv];
+    [row addSubview:nameLbl];
+    [row addSubview:valLbl];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [iv.leadingAnchor constraintEqualToAnchor:row.leadingAnchor],
+        [iv.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
+        [nameLbl.leadingAnchor constraintEqualToAnchor:iv.trailingAnchor constant:6],
+        [nameLbl.centerYAnchor constraintEqualToAnchor:row.centerYAnchor]
+    ]];
+
+    if (app.canQuit) {
+        BOOL optDown = (([NSEvent modifierFlags] & NSEventModifierFlagOption) != 0);
+        NSButton *qBtn = [NSButton buttonWithTitle:(optDown ? L(@"Force Quit") : L(@"Quit"))
+                                            target:self
+                                            action:@selector(onQuitAppClicked:)];
+        qBtn.bezelStyle = NSBezelStyleInline;
+        qBtn.font = [NSFont systemFontOfSize:10.0 weight:NSFontWeightMedium];
+        qBtn.tag = app.primaryPid;
+        qBtn.translatesAutoresizingMaskIntoConstraints = NO;
+        [row addSubview:qBtn];
+        [NSLayoutConstraint activateConstraints:@[
+            [qBtn.trailingAnchor constraintEqualToAnchor:row.trailingAnchor],
+            [qBtn.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
+            [valLbl.trailingAnchor constraintEqualToAnchor:qBtn.leadingAnchor constant:-6],
+            [valLbl.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
+            [nameLbl.trailingAnchor constraintLessThanOrEqualToAnchor:valLbl.leadingAnchor constant:-6]
+        ]];
+    } else {
+        [NSLayoutConstraint activateConstraints:@[
+            [valLbl.trailingAnchor constraintEqualToAnchor:row.trailingAnchor],
+            [valLbl.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
+            [nameLbl.trailingAnchor constraintLessThanOrEqualToAnchor:valLbl.leadingAnchor constant:-6]
+        ]];
+    }
+    return row;
+}
+
 - (void)onOpenFanline:(id)sender {
     NSString *appPath = @"/Applications/Fanline.app";
     if ([[NSFileManager defaultManager] fileExistsAtPath:appPath]) {
@@ -397,6 +493,42 @@
                                                      history:@[]
                                                     maxValue:100.0
                                                    lineColor:[NSColor systemGreenColor]
+                                                 detailViews:det]];
+    }
+
+    // 6. Top Apps (only sampled while popover is open)
+    if ([[NSUserDefaults standardUserDefaults] boolForKey:PulselinePanelShowTopAppsKey]) {
+        ProcessReading *proc = snapshot.processes;
+        NSMutableArray<NSView *> *det = [NSMutableArray array];
+        if (proc && (proc.topCPUApps.count > 0 || proc.topRAMApps.count > 0)) {
+            if (proc.topCPUApps.count > 0) {
+                [det addObject:[self makeLabel:L(@"Top CPU") size:11.0 weight:NSFontWeightSemibold color:[NSColor secondaryLabelColor]]];
+                for (AppProcessSummary *a in proc.topCPUApps) {
+                    NSString *m = [NSString stringWithFormat:@"%.1f%%", a.cpuPercent];
+                    [det addObject:[self makeProcessRow:a metricText:m]];
+                }
+            }
+            if (proc.topRAMApps.count > 0) {
+                [det addObject:[self makeLabel:L(@"Top Memory") size:11.0 weight:NSFontWeightSemibold color:[NSColor secondaryLabelColor]]];
+                for (AppProcessSummary *a in proc.topRAMApps) {
+                    [det addObject:[self makeProcessRow:a metricText:[PulselinePrefs formatBytes:a.memoryBytes]]];
+                }
+            }
+        } else {
+            [det addObject:[self makeLabel:L(@"Sampling processes…") size:11.5 weight:NSFontWeightRegular color:[NSColor secondaryLabelColor]]];
+        }
+        NSButton *amBtn = [NSButton buttonWithTitle:L(@"Open Activity Monitor") target:self action:@selector(onOpenActivityMonitor:)];
+        amBtn.bezelStyle = NSBezelStyleInline;
+        amBtn.font = [NSFont systemFontOfSize:11.0 weight:NSFontWeightMedium];
+        [det addObject:amBtn];
+
+        [_rootStack addArrangedSubview:[self makeSectionCard:@"topapps"
+                                                       title:L(@"Top Apps")
+                                                       value:L(@"⌥ Force Quit")
+                                                  valueColor:[NSColor secondaryLabelColor]
+                                                     history:@[]
+                                                    maxValue:100.0
+                                                   lineColor:[NSColor systemPinkColor]
                                                  detailViews:det]];
     }
 
