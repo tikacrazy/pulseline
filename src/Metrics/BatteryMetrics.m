@@ -97,6 +97,16 @@ BatteryReading *PulselineParseBatteryDictionaries(NSDictionary *powerSource,
 
 @implementation BatteryMetrics
 
++ (BOOL)machineHasBattery {
+    static BOOL sHas = NO;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        BatteryReading *r = [[[BatteryMetrics alloc] init] sample];
+        sHas = r.hasBattery;
+    });
+    return sHas;
+}
+
 - (BatteryReading *)sample {
     NSDictionary *psDict = nil;
     CFTypeRef psInfo = IOPSCopyPowerSourcesInfo();

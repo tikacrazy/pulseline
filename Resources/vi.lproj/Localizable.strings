@@ -77,3 +77,6 @@
 "You have version %@. Download the new version from GitHub, then replace the app in your Applications folder." = "Bạn đang dùng bản %@. Hãy tải bản mới từ GitHub rồi thay thế ứng dụng trong thư mục Applications.";
 "free" = "trống";
 "⌥ Force Quit" = "⌥ Buộc thoát";
+"Energy (est.)" = "Pin (ước tính)";
+"est." = "ước tính";
+"Fanline is already running in your menu bar." = "Fanline đang chạy sẵn trên thanh menu của bạn.";

@@ -77,3 +77,6 @@
 "You have version %@. Download the new version from GitHub, then replace the app in your Applications folder." = "Vous avez la version %@. Téléchargez la nouvelle version sur GitHub et remplacez l'app dans Applications.";
 "free" = "libres";
 "⌥ Force Quit" = "⌥ Forcer à quitter";
+"Energy (est.)" = "Énergie (est.)";
+"est." = "est.";
+"Fanline is already running in your menu bar." = "Fanline est déjà en cours d'exécution dans votre barre des menus.";

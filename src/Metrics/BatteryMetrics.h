@@ -21,6 +21,7 @@ BatteryReading *PulselineParseBatteryDictionaries(NSDictionary * _Nullable power
                                                   NSDictionary * _Nullable adapterDetails);
 
 @interface BatteryMetrics : NSObject
++ (BOOL)machineHasBattery;
 - (BatteryReading *)sample;
 @end
 

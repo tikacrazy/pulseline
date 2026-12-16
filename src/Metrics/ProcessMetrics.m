@@ -63,10 +63,35 @@ BOOL PulselineIsQuitProtected(NSString *bundleId,
     return NO;
 }
 
+static NSImage *PulselineSmallIconForApp(NSRunningApplication * _Nullable app, NSString * _Nullable key) {
+    if (!app) return nil;
+    static NSCache<NSString *, NSImage *> *sIconCache = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        sIconCache = [[NSCache alloc] init];
+        sIconCache.countLimit = 48;
+    });
+    NSString *cacheKey = key ?: app.bundleIdentifier ?: @(app.processIdentifier).stringValue;
+    NSImage *cached = [sIconCache objectForKey:cacheKey];
+    if (cached) return cached;
+
+    NSImage *raw = app.icon;
+    if (!raw) return nil;
+    NSImage *small = [NSImage imageWithSize:NSMakeSize(16, 16) flipped:NO drawingHandler:^BOOL(NSRect dstRect) {
+        [raw drawInRect:dstRect fromRect:NSZeroRect operation:NSCompositingOperationCopy fraction:1.0];
+        return YES;
+    }];
+    if (small) {
+        [sIconCache setObject:small forKey:cacheKey];
+    }
+    return small;
+}
+
 void PulselineAggregateAndSortTopApps(NSArray<AppProcessSummary *> *items,
                                       NSUInteger limit,
                                       NSArray<AppProcessSummary *> **outTopCPU,
-                                      NSArray<AppProcessSummary *> **outTopRAM) {
+                                      NSArray<AppProcessSummary *> **outTopRAM,
+                                      NSArray<AppProcessSummary *> **outTopEnergy) {
     NSMutableDictionary<NSString *, AppProcessSummary *> *grouped = [NSMutableDictionary dictionary];
     for (AppProcessSummary *item in items) {
         if (!item.groupKey) continue;
@@ -110,6 +135,15 @@ void PulselineAggregateAndSortTopApps(NSArray<AppProcessSummary *> *items,
         return [a.displayName localizedCaseInsensitiveCompare:b.displayName];
     }];
     *outTopRAM = (byRAM.count > limit) ? [byRAM subarrayWithRange:NSMakeRange(0, limit)] : byRAM;
+
+    if (outTopEnergy) {
+        NSArray<AppProcessSummary *> *byEnergy = [all sortedArrayUsingComparator:^NSComparisonResult(AppProcessSummary *a, AppProcessSummary *b) {
+            if (a.energyImpact > b.energyImpact) return NSOrderedAscending;
+            if (a.energyImpact < b.energyImpact) return NSOrderedDescending;
+            return [a.displayName localizedCaseInsensitiveCompare:b.displayName];
+        }];
+        *outTopEnergy = (byEnergy.count > limit) ? [byEnergy subarrayWithRange:NSMakeRange(0, limit)] : byEnergy;
+    }
 }
 
 @implementation AppProcessSummary
@@ -241,7 +275,7 @@ void PulselineAggregateAndSortTopApps(NSArray<AppProcessSummary *> *items,
         sum.displayName = dispName;
         sum.bundleId = runApp.bundleIdentifier;
         sum.bundlePath = appBundlePath;
-        sum.icon = runApp.icon;
+        sum.icon = PulselineSmallIconForApp(runApp, groupKey);
         sum.cpuPercent = cpuPct;
         sum.memoryBytes = ru.ri_phys_footprint;
         sum.energyImpact = energyDelta;
@@ -258,11 +292,13 @@ void PulselineAggregateAndSortTopApps(NSArray<AppProcessSummary *> *items,
 
     NSArray<AppProcessSummary *> *topCPU = @[];
     NSArray<AppProcessSummary *> *topRAM = @[];
-    PulselineAggregateAndSortTopApps(samples, 5, &topCPU, &topRAM);
+    NSArray<AppProcessSummary *> *topEnergy = @[];
+    PulselineAggregateAndSortTopApps(samples, 5, &topCPU, &topRAM, &topEnergy);
 
     ProcessReading *reading = [[ProcessReading alloc] init];
     reading.topCPUApps = topCPU;
     reading.topRAMApps = topRAM;
+    reading.topEnergyApps = topEnergy;
     return reading;
 }
 

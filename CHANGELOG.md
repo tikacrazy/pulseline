@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.1]
+
+- Update popover labels and sparklines in place instead of rebuilding views every 2 seconds, eliminating scroll jitter and keeping RAM under 50 MB.
+- Cache 16×16 app icons in ProcessMetrics and add Top Apps tabs (`CPU`, `RAM`, and `Energy (est.)` on battery Macs) with instant `⌥` Force Quit toggle.
+- Hide Battery toggles in Settings and hide the Energy tab on desktop Macs without a battery.
+- Replace cryptic header icon buttons with clear rounded footer buttons and show a helpful status alert when Fanline is already running.
+
 ## [1.0.0]
 
 - Initial release of Pulseline.

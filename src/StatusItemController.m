@@ -4,30 +4,50 @@
 #import "Prefs.h"
 #import "Localization.h"
 #include <math.h>
+#include <unistd.h>
+
+@interface PulselineSectionRefs : NSObject
+@property (nonatomic, strong) NSView *cardView;
+@property (nonatomic, strong) NSTextField *valueLabel;
+@property (nonatomic, strong, nullable) SparklineView *sparkline;
+@property (nonatomic, strong) NSStackView *detailsStack;
+@property (nonatomic, strong) NSMutableArray<NSTextField *> *kvValueLabels;
+@end
+
+@implementation PulselineSectionRefs
+@end
 
 @interface PulselinePopoverViewController : NSViewController
 @property (nonatomic, copy, nullable) void (^onOpenSettings)(void);
 @property (nonatomic, copy, nullable) void (^onCheckForUpdates)(void);
 - (void)updateWithSnapshot:(nullable MetricsSnapshot *)snapshot;
+- (void)refreshQuitButtonsForModifierChange;
 @end
 
 @implementation PulselinePopoverViewController {
     NSScrollView *_scrollView;
     NSStackView *_rootStack;
     NSMutableSet<NSString *> *_collapsedSections;
+    NSMutableDictionary<NSString *, PulselineSectionRefs *> *_sections;
+    NSInteger _topAppsTab; // 0 = CPU, 1 = RAM, 2 = Energy
+    NSSegmentedControl *_topAppsSegment;
+    NSMutableArray<NSButton *> *_activeQuitButtons;
     MetricsSnapshot *_lastSnapshot;
+    NSString *_layoutSignature;
 }
 
 - (instancetype)init {
     self = [super init];
     if (self) {
         _collapsedSections = [NSMutableSet set];
+        _sections = [NSMutableDictionary dictionary];
+        _activeQuitButtons = [NSMutableArray array];
     }
     return self;
 }
 
 - (void)loadView {
-    NSView *container = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 340, 420)];
+    NSView *container = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 340, 460)];
     self.view = container;
 
     _scrollView = [[NSScrollView alloc] initWithFrame:container.bounds];
@@ -61,45 +81,10 @@
 
 - (NSTextField *)makeLabel:(NSString *)text size:(CGFloat)size weight:(NSFontWeight)weight color:(NSColor *)color {
     NSTextField *lbl = [NSTextField labelWithString:text ?: @""];
-    lbl.font = [NSFont systemFontOfSize:size weight:weight];
+    lbl.font = [NSFont monospacedDigitSystemFontOfSize:size weight:weight];
     lbl.textColor = color ?: [NSColor labelColor];
     lbl.lineBreakMode = NSLineBreakByTruncatingTail;
     return lbl;
-}
-
-- (NSView *)makeKVRow:(NSString *)k value:(NSString *)v {
-    NSView *row = [[NSView alloc] init];
-    row.translatesAutoresizingMaskIntoConstraints = NO;
-    [row.widthAnchor constraintEqualToConstant:296].active = YES;
-    [row.heightAnchor constraintEqualToConstant:16].active = YES;
-
-    NSTextField *kl = [self makeLabel:k size:11.5 weight:NSFontWeightRegular color:[NSColor secondaryLabelColor]];
-    NSTextField *vl = [self makeLabel:v size:11.5 weight:NSFontWeightMedium color:[NSColor labelColor]];
-    vl.alignment = NSTextAlignmentRight;
-    kl.translatesAutoresizingMaskIntoConstraints = NO;
-    vl.translatesAutoresizingMaskIntoConstraints = NO;
-    [row addSubview:kl];
-    [row addSubview:vl];
-
-    [NSLayoutConstraint activateConstraints:@[
-        [kl.leadingAnchor constraintEqualToAnchor:row.leadingAnchor],
-        [kl.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
-        [vl.trailingAnchor constraintEqualToAnchor:row.trailingAnchor],
-        [vl.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
-        [kl.trailingAnchor constraintLessThanOrEqualToAnchor:vl.leadingAnchor constant:-6]
-    ]];
-    return row;
-}
-
-- (void)onToggleSection:(NSButton *)sender {
-    NSString *secId = sender.identifier;
-    if (!secId) return;
-    if ([_collapsedSections containsObject:secId]) {
-        [_collapsedSections removeObject:secId];
-    } else {
-        [_collapsedSections addObject:secId];
-    }
-    [self updateWithSnapshot:_lastSnapshot];
 }
 
 - (NSView *)makeIconBadge:(NSString *)symbolName color:(NSColor *)color size:(CGFloat)size {
@@ -124,15 +109,38 @@
     return badge;
 }
 
-- (NSView *)makeSectionCard:(NSString *)secId
-                     symbol:(NSString *)symbolName
-                      title:(NSString *)title
-                      value:(NSString *)valText
-                 valueColor:(nullable NSColor *)valColor
-                    history:(NSArray<NSNumber *> *)history
-                   maxValue:(double)maxVal
-                  lineColor:(NSColor *)lineColor
-                detailViews:(NSArray<NSView *> *)details {
+- (NSView *)makeKVRow:(NSString *)k valueOut:(NSTextField * _Nonnull * _Nonnull)outValLabel {
+    NSView *row = [[NSView alloc] init];
+    row.translatesAutoresizingMaskIntoConstraints = NO;
+    [row.widthAnchor constraintEqualToConstant:296].active = YES;
+    [row.heightAnchor constraintEqualToConstant:16].active = YES;
+
+    NSTextField *kl = [self makeLabel:k size:11.5 weight:NSFontWeightRegular color:[NSColor secondaryLabelColor]];
+    NSTextField *vl = [self makeLabel:@"--" size:11.5 weight:NSFontWeightMedium color:[NSColor labelColor]];
+    vl.alignment = NSTextAlignmentRight;
+    kl.translatesAutoresizingMaskIntoConstraints = NO;
+    vl.translatesAutoresizingMaskIntoConstraints = NO;
+    [row addSubview:kl];
+    [row addSubview:vl];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [kl.leadingAnchor constraintEqualToAnchor:row.leadingAnchor],
+        [kl.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
+        [vl.trailingAnchor constraintEqualToAnchor:row.trailingAnchor],
+        [vl.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
+        [kl.trailingAnchor constraintLessThanOrEqualToAnchor:vl.leadingAnchor constant:-6]
+    ]];
+    *outValLabel = vl;
+    return row;
+}
+
+- (PulselineSectionRefs *)buildCard:(NSString *)secId
+                             symbol:(NSString *)symbolName
+                              title:(NSString *)title
+                        hasSparkline:(BOOL)hasSpark
+                           maxValue:(double)maxVal
+                          lineColor:(NSColor *)lineColor
+                             kvKeys:(NSArray<NSString *> *)kvKeys {
     BOOL collapsed = [_collapsedSections containsObject:secId];
 
     NSView *card = [[NSView alloc] init];
@@ -162,8 +170,7 @@
     chevView.translatesAutoresizingMaskIntoConstraints = NO;
 
     NSTextField *tLbl = [self makeLabel:title size:12.5 weight:NSFontWeightSemibold color:[NSColor labelColor]];
-    NSTextField *vLbl = [self makeLabel:valText size:12.0 weight:NSFontWeightSemibold color:(valColor ?: [NSColor labelColor])];
-    vLbl.font = [NSFont monospacedDigitSystemFontOfSize:12.0 weight:NSFontWeightSemibold];
+    NSTextField *vLbl = [self makeLabel:@"--" size:12.0 weight:NSFontWeightSemibold color:[NSColor labelColor]];
     vLbl.alignment = NSTextAlignmentRight;
     tLbl.translatesAutoresizingMaskIntoConstraints = NO;
     vLbl.translatesAutoresizingMaskIntoConstraints = NO;
@@ -185,20 +192,31 @@
     ]];
 
     NSMutableArray<NSView *> *items = [NSMutableArray arrayWithObject:hdr];
+    SparklineView *spark = nil;
+    NSMutableArray<NSTextField *> *valLabels = [NSMutableArray array];
+
+    NSStackView *detailsStack = [[NSStackView alloc] init];
+    detailsStack.orientation = NSUserInterfaceLayoutOrientationVertical;
+    detailsStack.alignment = NSLayoutAttributeLeading;
+    detailsStack.spacing = 4.0;
+    detailsStack.translatesAutoresizingMaskIntoConstraints = NO;
 
     if (!collapsed) {
-        if (history.count > 0) {
-            SparklineView *spark = [[SparklineView alloc] initWithFrame:NSMakeRect(0, 0, 296, 36)];
+        if (hasSpark) {
+            spark = [[SparklineView alloc] initWithFrame:NSMakeRect(0, 0, 296, 36)];
             spark.translatesAutoresizingMaskIntoConstraints = NO;
             [spark.widthAnchor constraintEqualToConstant:296].active = YES;
             [spark.heightAnchor constraintEqualToConstant:36].active = YES;
             spark.lineColor = lineColor;
             spark.maxValue = maxVal;
-            spark.values = history;
             [items addObject:spark];
         }
-
-        [items addObjectsFromArray:details];
+        for (NSString *k in kvKeys) {
+            NSTextField *vl = nil;
+            [detailsStack addArrangedSubview:[self makeKVRow:k valueOut:&vl]];
+            [valLabels addObject:vl];
+        }
+        [items addObject:detailsStack];
     }
 
     NSStackView *stack = [NSStackView stackViewWithViews:items];
@@ -215,7 +233,30 @@
         [stack.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-10]
     ]];
 
-    return card;
+    PulselineSectionRefs *refs = [[PulselineSectionRefs alloc] init];
+    refs.cardView = card;
+    refs.valueLabel = vLbl;
+    refs.sparkline = spark;
+    refs.detailsStack = detailsStack;
+    refs.kvValueLabels = valLabels;
+    return refs;
+}
+
+- (void)onToggleSection:(NSButton *)sender {
+    NSString *secId = sender.identifier;
+    if (!secId) return;
+    if ([_collapsedSections containsObject:secId]) {
+        [_collapsedSections removeObject:secId];
+    } else {
+        [_collapsedSections addObject:secId];
+    }
+    _layoutSignature = nil;
+    [self updateWithSnapshot:_lastSnapshot];
+}
+
+- (void)onTopAppsTabChanged:(NSSegmentedControl *)sender {
+    _topAppsTab = sender.selectedSegment;
+    [self populateTopAppsRows:_lastSnapshot.processes];
 }
 
 - (void)onOpenActivityMonitor:(id)sender {
@@ -254,6 +295,14 @@
         }
     } else {
         [app terminate];
+    }
+}
+
+- (void)refreshQuitButtonsForModifierChange {
+    BOOL optDown = (([NSEvent modifierFlags] & NSEventModifierFlagOption) != 0);
+    NSString *title = optDown ? L(@"Force Quit") : L(@"Quit");
+    for (NSButton *btn in _activeQuitButtons) {
+        btn.title = title;
     }
 }
 
@@ -297,6 +346,7 @@
         qBtn.tag = app.primaryPid;
         qBtn.translatesAutoresizingMaskIntoConstraints = NO;
         [row addSubview:qBtn];
+        [_activeQuitButtons addObject:qBtn];
         [NSLayoutConstraint activateConstraints:@[
             [qBtn.trailingAnchor constraintEqualToAnchor:row.trailingAnchor],
             [qBtn.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
@@ -315,11 +365,22 @@
 }
 
 - (void)onOpenFanline:(id)sender {
+    [self.view.window performClose:nil];
     NSString *appPath = @"/Applications/Fanline.app";
     if ([[NSFileManager defaultManager] fileExistsAtPath:appPath]) {
-        [[NSWorkspace sharedWorkspace] openApplicationAtURL:[NSURL fileURLWithPath:appPath]
-                                              configuration:[NSWorkspaceOpenConfiguration configuration]
-                                          completionHandler:nil];
+        NSArray<NSRunningApplication *> *running = [NSRunningApplication runningApplicationsWithBundleIdentifier:@"io.github.tikacrazy.fanline"];
+        if (running.count > 0) {
+            NSAlert *alert = [[NSAlert alloc] init];
+            alert.alertStyle = NSAlertStyleInformational;
+            alert.messageText = @"Fanline";
+            alert.informativeText = L(@"Fanline is already running in your menu bar.");
+            [alert addButtonWithTitle:L(@"OK")];
+            [alert runModal];
+        } else {
+            [[NSWorkspace sharedWorkspace] openApplicationAtURL:[NSURL fileURLWithPath:appPath]
+                                                  configuration:[NSWorkspaceOpenConfiguration configuration]
+                                              completionHandler:nil];
+        }
     } else {
         [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:@"https://github.com/tikacrazy/fanline"]];
     }
@@ -337,310 +398,376 @@
     [NSApp terminate:nil];
 }
 
-- (void)updateWithSnapshot:(nullable MetricsSnapshot *)snapshot {
-    _lastSnapshot = snapshot;
-    if (!_rootStack) return;
+- (NSString *)computeLayoutSignature:(nullable MetricsSnapshot *)snapshot {
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    BOOL showCPU = [ud boolForKey:PulselinePanelShowCPUKey];
+    BOOL showGPU = [ud boolForKey:PulselinePanelShowGPUKey] && snapshot.gpu && snapshot.gpu.available;
+    BOOL showRAM = [ud boolForKey:PulselinePanelShowRAMKey];
+    BOOL showNet = [ud boolForKey:PulselinePanelShowNetworkKey];
+    BOOL showDisk = [ud boolForKey:PulselinePanelShowDiskKey];
+    BOOL showBatt = [ud boolForKey:PulselinePanelShowBatteryKey] && snapshot.battery && snapshot.battery.hasBattery;
+    BOOL showTop = [ud boolForKey:PulselinePanelShowTopAppsKey];
+    NSUInteger volCount = snapshot.disk ? snapshot.disk.volumes.count : 0;
+    BOOL hasPE = snapshot.cpu ? snapshot.cpu.hasPEBreakdown : NO;
+    BOOL hasIP = snapshot.network.localIPv4.length > 0;
+    NSArray *collapsed = [[_collapsedSections allObjects] sortedArrayUsingSelector:@selector(compare:)];
+    return [NSString stringWithFormat:@"%d%d%d%d%d%d%d|v%lu|pe%d|ip%d|%@",
+            showCPU, showGPU, showRAM, showNet, showDisk, showBatt, showTop,
+            (unsigned long)volCount, hasPE, hasIP, [collapsed componentsJoinedByString:@","]];
+}
 
+- (void)rebuildLayout:(nullable MetricsSnapshot *)snapshot {
     for (NSView *v in [_rootStack.arrangedSubviews copy]) {
         [_rootStack removeArrangedSubview:v];
         [v removeFromSuperview];
     }
+    [_sections removeAllObjects];
+    [_activeQuitButtons removeAllObjects];
 
     NSColor *rose = [NSColor colorWithSRGBRed:225/255.0 green:29/255.0 blue:72/255.0 alpha:1.0];
 
-    // Header bar with app icon badge, title, and compact icon buttons
+    // Header bar
     NSView *topBar = [[NSView alloc] init];
     topBar.translatesAutoresizingMaskIntoConstraints = NO;
     [topBar.widthAnchor constraintEqualToConstant:316].active = YES;
-    [topBar.heightAnchor constraintEqualToConstant:24].active = YES;
+    [topBar.heightAnchor constraintEqualToConstant:22].active = YES;
 
     NSView *appBadge = [self makeIconBadge:@"waveform.path.ecg" color:rose size:20.0];
     NSTextField *appTitle = [self makeLabel:@"Pulseline" size:13.5 weight:NSFontWeightBold color:[NSColor labelColor]];
     appTitle.translatesAutoresizingMaskIntoConstraints = NO;
 
-    NSButton *gearBtn = [NSButton buttonWithImage:([NSImage imageWithSystemSymbolName:@"gearshape" accessibilityDescription:L(@"Settings…")] ?: [NSImage new])
-                                           target:self
-                                           action:@selector(onSettingsClicked:)];
-    gearBtn.bordered = NO;
-    gearBtn.toolTip = L(@"Settings…");
-    gearBtn.contentTintColor = [NSColor secondaryLabelColor];
-    gearBtn.translatesAutoresizingMaskIntoConstraints = NO;
-
-    NSButton *updBtn = [NSButton buttonWithImage:([NSImage imageWithSystemSymbolName:@"arrow.clockwise.circle" accessibilityDescription:L(@"Check for Updates…")] ?: [NSImage new])
-                                          target:self
-                                          action:@selector(onUpdatesClicked:)];
-    updBtn.bordered = NO;
-    updBtn.toolTip = L(@"Check for Updates…");
-    updBtn.contentTintColor = [NSColor secondaryLabelColor];
-    updBtn.translatesAutoresizingMaskIntoConstraints = NO;
-
-    NSButton *pwrBtn = [NSButton buttonWithImage:([NSImage imageWithSystemSymbolName:@"power" accessibilityDescription:L(@"Quit")] ?: [NSImage new])
-                                          target:self
-                                          action:@selector(onQuitClicked:)];
-    pwrBtn.bordered = NO;
-    pwrBtn.toolTip = L(@"Quit");
-    pwrBtn.contentTintColor = [NSColor secondaryLabelColor];
-    pwrBtn.translatesAutoresizingMaskIntoConstraints = NO;
-
     [topBar addSubview:appBadge];
     [topBar addSubview:appTitle];
-    [topBar addSubview:gearBtn];
-    [topBar addSubview:updBtn];
-    [topBar addSubview:pwrBtn];
     [NSLayoutConstraint activateConstraints:@[
         [appBadge.leadingAnchor constraintEqualToAnchor:topBar.leadingAnchor],
         [appBadge.centerYAnchor constraintEqualToAnchor:topBar.centerYAnchor],
         [appTitle.leadingAnchor constraintEqualToAnchor:appBadge.trailingAnchor constant:7],
-        [appTitle.centerYAnchor constraintEqualToAnchor:topBar.centerYAnchor],
-        [pwrBtn.trailingAnchor constraintEqualToAnchor:topBar.trailingAnchor],
-        [pwrBtn.centerYAnchor constraintEqualToAnchor:topBar.centerYAnchor],
-        [updBtn.trailingAnchor constraintEqualToAnchor:pwrBtn.leadingAnchor constant:-10],
-        [updBtn.centerYAnchor constraintEqualToAnchor:topBar.centerYAnchor],
-        [gearBtn.trailingAnchor constraintEqualToAnchor:updBtn.leadingAnchor constant:-10],
-        [gearBtn.centerYAnchor constraintEqualToAnchor:topBar.centerYAnchor]
+        [appTitle.centerYAnchor constraintEqualToAnchor:topBar.centerYAnchor]
     ]];
     [_rootStack addArrangedSubview:topBar];
 
-    // 1. CPU
-    if ([[NSUserDefaults standardUserDefaults] boolForKey:PulselinePanelShowCPUKey]) {
-        CPUReading *cpu = snapshot.cpu;
-        NSString *val = cpu ? [NSString stringWithFormat:@"%.0f%%", cpu.totalPercent] : @"--%";
-        NSColor *vCol = [NSColor labelColor];
-        if (cpu.totalPercent >= [PulselinePrefs redThresholdPercent]) vCol = [NSColor systemRedColor];
-        else if (cpu.totalPercent >= [PulselinePrefs orangeThresholdPercent]) vCol = [NSColor systemOrangeColor];
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
 
-        NSMutableArray<NSView *> *det = [NSMutableArray array];
-        if (cpu) {
-            [det addObject:[self makeKVRow:L(@"User / System / Idle")
-                                     value:[NSString stringWithFormat:@"%.1f%% / %.1f%% / %.1f%%", cpu.userPercent, cpu.systemPercent, cpu.idlePercent]]];
-            if (cpu.hasPEBreakdown) {
-                [det addObject:[self makeKVRow:[NSString stringWithFormat:L(@"Performance (%ld) / Efficiency (%ld)"), (long)cpu.pCoreCount, (long)cpu.eCoreCount]
-                                         value:[NSString stringWithFormat:@"%.0f%% / %.0f%%", cpu.pCorePercent, cpu.eCorePercent]]];
-            }
-            [det addObject:[self makeKVRow:L(@"Load average")
-                                     value:[NSString stringWithFormat:@"%.2f · %.2f · %.2f", cpu.load1m, cpu.load5m, cpu.load15m]]];
-            [det addObject:[self makeKVRow:L(@"Uptime") value:[PulselinePrefs formatDuration:cpu.uptimeSeconds]]];
+    if ([ud boolForKey:PulselinePanelShowCPUKey]) {
+        NSMutableArray *keys = [NSMutableArray arrayWithObject:L(@"User / System / Idle")];
+        if (snapshot.cpu && snapshot.cpu.hasPEBreakdown) {
+            [keys addObject:[NSString stringWithFormat:L(@"Performance (%ld) / Efficiency (%ld)"), (long)snapshot.cpu.pCoreCount, (long)snapshot.cpu.eCoreCount]];
         }
-        [_rootStack addArrangedSubview:[self makeSectionCard:@"cpu"
-                                                        symbol:@"cpu"
-                                                         title:L(@"CPU")
-                                                       value:val
-                                                  valueColor:vCol
-                                                     history:(snapshot.cpuHistory ?: @[])
-                                                    maxValue:100.0
-                                                   lineColor:rose
-                                                 detailViews:det]];
+        [keys addObject:L(@"Load average")];
+        [keys addObject:L(@"Uptime")];
+        PulselineSectionRefs *r = [self buildCard:@"cpu" symbol:@"cpu" title:L(@"CPU") hasSparkline:YES maxValue:100.0 lineColor:rose kvKeys:keys];
+        _sections[@"cpu"] = r;
+        [_rootStack addArrangedSubview:r.cardView];
     }
 
-    // 1b. GPU (only when available)
-    if ([[NSUserDefaults standardUserDefaults] boolForKey:PulselinePanelShowGPUKey] && snapshot.gpu && snapshot.gpu.available) {
-        GPUReading *gpu = snapshot.gpu;
-        NSString *val = [NSString stringWithFormat:@"%.0f%%", gpu.utilizationPercent];
-        NSColor *vCol = [NSColor labelColor];
-        if (gpu.utilizationPercent >= [PulselinePrefs redThresholdPercent]) vCol = [NSColor systemRedColor];
-        else if (gpu.utilizationPercent >= [PulselinePrefs orangeThresholdPercent]) vCol = [NSColor systemOrangeColor];
-
-        NSMutableArray<NSView *> *det = [NSMutableArray array];
-        if (gpu.modelName.length > 0) {
-            [det addObject:[self makeKVRow:L(@"Model") value:gpu.modelName]];
-        }
-        if (gpu.inUseMemoryBytes > 0) {
-            [det addObject:[self makeKVRow:L(@"GPU Memory") value:[PulselinePrefs formatBytes:gpu.inUseMemoryBytes]]];
-        }
-        [_rootStack addArrangedSubview:[self makeSectionCard:@"gpu"
-                                                        symbol:@"square.grid.2x2"
-                                                         title:L(@"GPU")
-                                                       value:val
-                                                  valueColor:vCol
-                                                     history:(snapshot.gpuHistory ?: @[])
-                                                    maxValue:100.0
-                                                   lineColor:[NSColor systemPurpleColor]
-                                                 detailViews:det]];
+    if ([ud boolForKey:PulselinePanelShowGPUKey] && snapshot.gpu && snapshot.gpu.available) {
+        NSMutableArray *keys = [NSMutableArray array];
+        if (snapshot.gpu.modelName.length > 0) [keys addObject:L(@"Model")];
+        if (snapshot.gpu.inUseMemoryBytes > 0) [keys addObject:L(@"GPU Memory")];
+        PulselineSectionRefs *r = [self buildCard:@"gpu" symbol:@"square.grid.2x2" title:L(@"GPU") hasSparkline:YES maxValue:100.0 lineColor:[NSColor systemPurpleColor] kvKeys:keys];
+        _sections[@"gpu"] = r;
+        [_rootStack addArrangedSubview:r.cardView];
     }
 
-    // 2. RAM
-    if ([[NSUserDefaults standardUserDefaults] boolForKey:PulselinePanelShowRAMKey]) {
-        MemoryReading *mem = snapshot.memory;
-        NSString *val = mem ? [NSString stringWithFormat:@"%@ / %@", [PulselinePrefs formatBytes:mem.usedBytes], [PulselinePrefs formatBytes:mem.totalBytes]] : @"--";
-        NSColor *vCol = [NSColor labelColor];
-        if (mem.usedPercent >= [PulselinePrefs redThresholdPercent]) vCol = [NSColor systemRedColor];
-        else if (mem.usedPercent >= [PulselinePrefs orangeThresholdPercent]) vCol = [NSColor systemOrangeColor];
-
-        NSMutableArray<NSView *> *det = [NSMutableArray array];
-        if (mem) {
-            NSString *pStr = (mem.pressureLevel == PulselineMemoryPressureCritical) ? L(@"Critical") :
-                             (mem.pressureLevel == PulselineMemoryPressureWarning) ? L(@"Warning") : L(@"Normal");
-            [det addObject:[self makeKVRow:L(@"Memory pressure") value:pStr]];
-            [det addObject:[self makeKVRow:L(@"App / Wired / Compressed")
-                                     value:[NSString stringWithFormat:@"%@ / %@ / %@",
-                                            [PulselinePrefs formatBytes:mem.appBytes],
-                                            [PulselinePrefs formatBytes:mem.wiredBytes],
-                                            [PulselinePrefs formatBytes:mem.compressedBytes]]]];
-            [det addObject:[self makeKVRow:L(@"Cached / Swap")
-                                     value:[NSString stringWithFormat:@"%@ / %@",
-                                            [PulselinePrefs formatBytes:mem.cachedBytes],
-                                            [PulselinePrefs formatBytes:mem.swapUsedBytes]]]];
-        }
-        [_rootStack addArrangedSubview:[self makeSectionCard:@"ram"
-                                                        symbol:@"memorychip"
-                                                         title:L(@"RAM")
-                                                       value:val
-                                                  valueColor:vCol
-                                                     history:(snapshot.ramHistory ?: @[])
-                                                    maxValue:100.0
-                                                   lineColor:[NSColor systemBlueColor]
-                                                 detailViews:det]];
+    if ([ud boolForKey:PulselinePanelShowRAMKey]) {
+        NSArray *keys = @[L(@"Memory pressure"), L(@"App / Wired / Compressed"), L(@"Cached / Swap")];
+        PulselineSectionRefs *r = [self buildCard:@"ram" symbol:@"memorychip" title:L(@"RAM") hasSparkline:YES maxValue:100.0 lineColor:[NSColor systemBlueColor] kvKeys:keys];
+        _sections[@"ram"] = r;
+        [_rootStack addArrangedSubview:r.cardView];
     }
 
-    // 3. Network
-    if ([[NSUserDefaults standardUserDefaults] boolForKey:PulselinePanelShowNetworkKey]) {
-        NetworkReading *net = snapshot.network;
-        NSString *val = net ? [NSString stringWithFormat:@"↓%@  ↑%@",
-                               [PulselinePrefs formatRateBytesPerSec:net.downBytesPerSec],
-                               [PulselinePrefs formatRateBytesPerSec:net.upBytesPerSec]] : @"--";
-        NSMutableArray<NSView *> *det = [NSMutableArray array];
-        if (net) {
-            if (net.primaryInterface.length > 0) {
-                NSString *ifaceLabel = net.interfaceDisplayName.length > 0
-                    ? [NSString stringWithFormat:@"%@ (%@)", net.interfaceDisplayName, net.primaryInterface]
-                    : net.primaryInterface;
-                [det addObject:[self makeKVRow:L(@"Interface") value:ifaceLabel]];
-            }
-            if (net.localIPv4.length > 0) {
-                [det addObject:[self makeKVRow:L(@"Local IP") value:net.localIPv4]];
-            }
-            [det addObject:[self makeKVRow:L(@"Session (Down / Up)")
-                                     value:[NSString stringWithFormat:@"%@ / %@",
-                                            [PulselinePrefs formatBytes:net.sessionDownBytes],
-                                            [PulselinePrefs formatBytes:net.sessionUpBytes]]]];
-        }
-        [_rootStack addArrangedSubview:[self makeSectionCard:@"network"
-                                                        symbol:@"network"
-                                                         title:L(@"Network")
-                                                       value:val
-                                                  valueColor:[NSColor labelColor]
-                                                     history:(snapshot.netDownHistory ?: @[])
-                                                    maxValue:0.0
-                                                   lineColor:[NSColor systemGreenColor]
-                                                 detailViews:det]];
+    if ([ud boolForKey:PulselinePanelShowNetworkKey]) {
+        NSMutableArray *keys = [NSMutableArray array];
+        [keys addObject:L(@"Interface")];
+        if (snapshot.network.localIPv4.length > 0) [keys addObject:L(@"Local IP")];
+        [keys addObject:L(@"Session (Down / Up)")];
+        PulselineSectionRefs *r = [self buildCard:@"network" symbol:@"network" title:L(@"Network") hasSparkline:YES maxValue:0.0 lineColor:[NSColor systemGreenColor] kvKeys:keys];
+        _sections[@"network"] = r;
+        [_rootStack addArrangedSubview:r.cardView];
     }
 
-    // 4. Disk
-    if ([[NSUserDefaults standardUserDefaults] boolForKey:PulselinePanelShowDiskKey]) {
-        DiskReading *disk = snapshot.disk;
-        NSString *val = disk && disk.rootTotalBytes > 0
-            ? [NSString stringWithFormat:@"%@ %@", [PulselinePrefs formatBytes:disk.rootFreeBytes], L(@"free")]
-            : @"--";
-        NSMutableArray<NSView *> *det = [NSMutableArray array];
-        if (disk) {
-            [det addObject:[self makeKVRow:L(@"Read / Write")
-                                     value:[NSString stringWithFormat:@"%@ / %@",
-                                            [PulselinePrefs formatRateBytesPerSec:disk.readBytesPerSec],
-                                            [PulselinePrefs formatRateBytesPerSec:disk.writeBytesPerSec]]]];
-            for (DiskVolumeInfo *vol in disk.volumes) {
-                [det addObject:[self makeKVRow:vol.name
-                                         value:[NSString stringWithFormat:@"%@ / %@ (%.0f%%)",
-                                                [PulselinePrefs formatBytes:vol.usedBytes],
-                                                [PulselinePrefs formatBytes:vol.totalBytes],
-                                                vol.usedPercent]]];
-            }
+    if ([ud boolForKey:PulselinePanelShowDiskKey]) {
+        NSMutableArray *keys = [NSMutableArray arrayWithObject:L(@"Read / Write")];
+        for (DiskVolumeInfo *vol in snapshot.disk.volumes) {
+            [keys addObject:vol.name];
         }
-        [_rootStack addArrangedSubview:[self makeSectionCard:@"disk"
-                                                        symbol:@"internaldrive"
-                                                         title:L(@"Disk")
-                                                       value:val
-                                                  valueColor:[NSColor labelColor]
-                                                     history:@[]
-                                                    maxValue:100.0
-                                                   lineColor:[NSColor systemTealColor]
-                                                 detailViews:det]];
+        PulselineSectionRefs *r = [self buildCard:@"disk" symbol:@"internaldrive" title:L(@"Disk") hasSparkline:NO maxValue:100.0 lineColor:[NSColor systemTealColor] kvKeys:keys];
+        _sections[@"disk"] = r;
+        [_rootStack addArrangedSubview:r.cardView];
     }
 
-    // 5. Battery (only when machine has a battery)
-    if ([[NSUserDefaults standardUserDefaults] boolForKey:PulselinePanelShowBatteryKey] && snapshot.battery && snapshot.battery.hasBattery) {
+    if ([ud boolForKey:PulselinePanelShowBatteryKey] && snapshot.battery && snapshot.battery.hasBattery) {
         BatteryReading *bat = snapshot.battery;
-        NSString *stateStr = bat.isCharging ? L(@"Charging") : (bat.isPluggedIn ? L(@"Plugged in") : L(@"On battery"));
-        NSString *val = [NSString stringWithFormat:@"%.0f%% · %@", bat.chargePercent, stateStr];
-        NSColor *vCol = (!bat.isPluggedIn && bat.chargePercent <= 15.0) ? [NSColor systemRedColor] : [NSColor labelColor];
-
-        NSMutableArray<NSView *> *det = [NSMutableArray array];
-        if (bat.timeRemainingMinutes >= 0) {
-            NSInteger hrs = bat.timeRemainingMinutes / 60;
-            NSInteger mins = bat.timeRemainingMinutes % 60;
-            NSString *tStr = (hrs > 0)
-                ? [NSString stringWithFormat:@"%ldh %ldm", (long)hrs, (long)mins]
-                : [NSString stringWithFormat:@"%ldm", (long)mins];
-            [det addObject:[self makeKVRow:L(@"Time remaining") value:tStr]];
-        }
-        if (!isnan(bat.powerWatts)) {
-            [det addObject:[self makeKVRow:L(@"Power") value:[NSString stringWithFormat:@"%+.1f W", bat.powerWatts]]];
-        }
-        if (bat.healthPercent >= 0.0) {
-            [det addObject:[self makeKVRow:L(@"Health") value:[NSString stringWithFormat:@"%.0f%%", bat.healthPercent]]];
-        }
-        if (bat.cycleCount >= 0) {
-            [det addObject:[self makeKVRow:L(@"Cycle count") value:[NSString stringWithFormat:@"%ld", (long)bat.cycleCount]]];
-        }
-        if (bat.adapterWatts > 0) {
-            [det addObject:[self makeKVRow:L(@"Adapter") value:[NSString stringWithFormat:@"%ld W", (long)bat.adapterWatts]]];
-        }
-        [_rootStack addArrangedSubview:[self makeSectionCard:@"battery"
-                                                        symbol:(bat.isCharging ? @"battery.100percent.bolt" : @"battery.100percent")
-                                                         title:L(@"Battery")
-                                                       value:val
-                                                  valueColor:vCol
-                                                     history:@[]
-                                                    maxValue:100.0
-                                                   lineColor:[NSColor systemGreenColor]
-                                                 detailViews:det]];
+        NSMutableArray *keys = [NSMutableArray array];
+        if (bat.timeRemainingMinutes >= 0) [keys addObject:L(@"Time remaining")];
+        if (!isnan(bat.powerWatts)) [keys addObject:L(@"Power")];
+        if (bat.healthPercent >= 0.0) [keys addObject:L(@"Health")];
+        if (bat.cycleCount >= 0) [keys addObject:L(@"Cycle count")];
+        if (bat.adapterWatts > 0) [keys addObject:L(@"Adapter")];
+        PulselineSectionRefs *r = [self buildCard:@"battery"
+                                           symbol:(bat.isCharging ? @"battery.100percent.bolt" : @"battery.100percent")
+                                            title:L(@"Battery")
+                                     hasSparkline:NO
+                                         maxValue:100.0
+                                        lineColor:[NSColor systemGreenColor]
+                                           kvKeys:keys];
+        _sections[@"battery"] = r;
+        [_rootStack addArrangedSubview:r.cardView];
     }
 
-    // 6. Top Apps (only sampled while popover is open)
-    if ([[NSUserDefaults standardUserDefaults] boolForKey:PulselinePanelShowTopAppsKey]) {
-        ProcessReading *proc = snapshot.processes;
-        NSMutableArray<NSView *> *det = [NSMutableArray array];
-        if (proc && (proc.topCPUApps.count > 0 || proc.topRAMApps.count > 0)) {
-            if (proc.topCPUApps.count > 0) {
-                [det addObject:[self makeLabel:L(@"Top CPU") size:11.0 weight:NSFontWeightSemibold color:[NSColor secondaryLabelColor]]];
-                for (AppProcessSummary *a in proc.topCPUApps) {
-                    NSString *m = [NSString stringWithFormat:@"%.1f%%", a.cpuPercent];
-                    [det addObject:[self makeProcessRow:a metricText:m]];
-                }
-            }
-            if (proc.topRAMApps.count > 0) {
-                [det addObject:[self makeLabel:L(@"Top Memory") size:11.0 weight:NSFontWeightSemibold color:[NSColor secondaryLabelColor]]];
-                for (AppProcessSummary *a in proc.topRAMApps) {
-                    [det addObject:[self makeProcessRow:a metricText:[PulselinePrefs formatBytes:a.memoryBytes]]];
-                }
-            }
-        } else {
-            [det addObject:[self makeLabel:L(@"Sampling processes…") size:11.5 weight:NSFontWeightRegular color:[NSColor secondaryLabelColor]]];
-        }
-        NSButton *amBtn = [NSButton buttonWithTitle:L(@"Open Activity Monitor") target:self action:@selector(onOpenActivityMonitor:)];
-        amBtn.bezelStyle = NSBezelStyleInline;
-        amBtn.font = [NSFont systemFontOfSize:11.0 weight:NSFontWeightMedium];
-        [det addObject:amBtn];
+    if ([ud boolForKey:PulselinePanelShowTopAppsKey]) {
+        PulselineSectionRefs *r = [self buildCard:@"topapps"
+                                           symbol:@"flame"
+                                            title:L(@"Top Apps")
+                                     hasSparkline:NO
+                                         maxValue:100.0
+                                        lineColor:[NSColor systemPinkColor]
+                                           kvKeys:@[]];
+        r.valueLabel.stringValue = L(@"⌥ Force Quit");
+        r.valueLabel.textColor = [NSColor secondaryLabelColor];
+        if (![_collapsedSections containsObject:@"topapps"]) {
+            BOOL hasBatt = [BatteryMetrics machineHasBattery];
+            NSArray<NSString *> *tabs = hasBatt ? @[L(@"CPU"), L(@"RAM"), L(@"Energy (est.)")] : @[L(@"CPU"), L(@"RAM")];
+            if (!hasBatt && _topAppsTab > 1) _topAppsTab = 0;
+            _topAppsSegment = [NSSegmentedControl segmentedControlWithLabels:tabs
+                                                                trackingMode:NSSegmentSwitchTrackingSelectOne
+                                                                      target:self
+                                                                      action:@selector(onTopAppsTabChanged:)];
+            _topAppsSegment.controlSize = NSControlSizeSmall;
+            _topAppsSegment.selectedSegment = _topAppsTab;
+            _topAppsSegment.translatesAutoresizingMaskIntoConstraints = NO;
+            [_topAppsSegment.widthAnchor constraintEqualToConstant:296].active = YES;
 
-        [_rootStack addArrangedSubview:[self makeSectionCard:@"topapps"
-                                                        symbol:@"flame"
-                                                         title:L(@"Top Apps")
-                                                       value:L(@"⌥ Force Quit")
-                                                  valueColor:[NSColor secondaryLabelColor]
-                                                     history:@[]
-                                                    maxValue:100.0
-                                                   lineColor:[NSColor systemPinkColor]
-                                                 detailViews:det]];
+            NSStackView *rowsBox = [[NSStackView alloc] init];
+            rowsBox.orientation = NSUserInterfaceLayoutOrientationVertical;
+            rowsBox.alignment = NSLayoutAttributeLeading;
+            rowsBox.spacing = 3.0;
+            rowsBox.translatesAutoresizingMaskIntoConstraints = NO;
+
+            NSButton *amBtn = [NSButton buttonWithTitle:L(@"Open Activity Monitor") target:self action:@selector(onOpenActivityMonitor:)];
+            amBtn.bezelStyle = NSBezelStyleInline;
+            amBtn.font = [NSFont systemFontOfSize:11.0 weight:NSFontWeightMedium];
+
+            [r.detailsStack addArrangedSubview:_topAppsSegment];
+            [r.detailsStack addArrangedSubview:rowsBox];
+            [r.detailsStack addArrangedSubview:amBtn];
+        }
+        _sections[@"topapps"] = r;
+        [_rootStack addArrangedSubview:r.cardView];
     }
 
-    // Footer: Fanline link + Settings/Quit
     NSButton *fanlineBtn = [NSButton buttonWithTitle:L(@"Temperatures and fans → Fanline") target:self action:@selector(onOpenFanline:)];
     fanlineBtn.bezelStyle = NSBezelStyleInline;
     fanlineBtn.font = [NSFont systemFontOfSize:11.5 weight:NSFontWeightMedium];
     [_rootStack addArrangedSubview:fanlineBtn];
 
+    NSButton *settingsBtn = [NSButton buttonWithTitle:L(@"Settings…") target:self action:@selector(onSettingsClicked:)];
+    settingsBtn.bezelStyle = NSBezelStyleRounded;
+    settingsBtn.controlSize = NSControlSizeSmall;
+    NSButton *updateBtn = [NSButton buttonWithTitle:L(@"Check for Updates…") target:self action:@selector(onUpdatesClicked:)];
+    updateBtn.bezelStyle = NSBezelStyleRounded;
+    updateBtn.controlSize = NSControlSizeSmall;
+    NSButton *quitBtn = [NSButton buttonWithTitle:L(@"Quit") target:self action:@selector(onQuitClicked:)];
+    quitBtn.bezelStyle = NSBezelStyleRounded;
+    quitBtn.controlSize = NSControlSizeSmall;
+
+    NSStackView *footer = [NSStackView stackViewWithViews:@[settingsBtn, updateBtn, quitBtn]];
+    footer.orientation = NSUserInterfaceLayoutOrientationHorizontal;
+    footer.distribution = NSStackViewDistributionFillProportionally;
+    footer.spacing = 6.0;
+    footer.translatesAutoresizingMaskIntoConstraints = NO;
+    [footer.widthAnchor constraintEqualToConstant:316].active = YES;
+    [_rootStack addArrangedSubview:footer];
+
     [_rootStack layoutSubtreeIfNeeded];
     CGFloat contentH = _rootStack.fittingSize.height;
-    self.preferredContentSize = NSMakeSize(340, MIN(MAX(contentH, 160.0), 580.0));
+    self.preferredContentSize = NSMakeSize(340, MIN(MAX(contentH, 200.0), 600.0));
+}
+
+- (void)populateTopAppsRows:(nullable ProcessReading *)proc {
+    PulselineSectionRefs *r = _sections[@"topapps"];
+    if (!r || [_collapsedSections containsObject:@"topapps"] || r.detailsStack.arrangedSubviews.count < 2) return;
+    NSStackView *rowsBox = (NSStackView *)r.detailsStack.arrangedSubviews[1];
+    for (NSView *v in [rowsBox.arrangedSubviews copy]) {
+        [rowsBox removeArrangedSubview:v];
+        [v removeFromSuperview];
+    }
+    [_activeQuitButtons removeAllObjects];
+
+    NSArray<AppProcessSummary *> *list = nil;
+    if (proc) {
+        if (_topAppsTab == 0) list = proc.topCPUApps;
+        else if (_topAppsTab == 1) list = proc.topRAMApps;
+        else list = proc.topEnergyApps;
+    }
+
+    if (list.count > 0) {
+        for (AppProcessSummary *a in list) {
+            NSString *m = nil;
+            if (_topAppsTab == 0) {
+                m = [NSString stringWithFormat:@"%.1f%%", a.cpuPercent];
+            } else if (_topAppsTab == 1) {
+                m = [PulselinePrefs formatBytes:a.memoryBytes];
+            } else {
+                m = a.energyIsEstimated
+                    ? [NSString stringWithFormat:@"%.0f (%@)", a.energyImpact, L(@"est.")]
+                    : [NSString stringWithFormat:@"%.0f", a.energyImpact];
+            }
+            [rowsBox addArrangedSubview:[self makeProcessRow:a metricText:m]];
+        }
+    } else {
+        [rowsBox addArrangedSubview:[self makeLabel:L(@"Sampling processes…") size:11.5 weight:NSFontWeightRegular color:[NSColor secondaryLabelColor]]];
+    }
+}
+
+- (void)updateWithSnapshot:(nullable MetricsSnapshot *)snapshot {
+    _lastSnapshot = snapshot;
+    if (!_rootStack) return;
+
+    NSString *sig = [self computeLayoutSignature:snapshot];
+    if (![_layoutSignature isEqualToString:sig]) {
+        _layoutSignature = sig;
+        [self rebuildLayout:snapshot];
+    }
+
+    // Update values in place (zero view destruction -> no scroll jitter, low CPU/RAM)
+    PulselineSectionRefs *cpuR = _sections[@"cpu"];
+    if (cpuR) {
+        CPUReading *cpu = snapshot.cpu;
+        cpuR.valueLabel.stringValue = cpu ? [NSString stringWithFormat:@"%.0f%%", cpu.totalPercent] : @"--%";
+        NSColor *vCol = [NSColor labelColor];
+        if (cpu.totalPercent >= [PulselinePrefs redThresholdPercent]) vCol = [NSColor systemRedColor];
+        else if (cpu.totalPercent >= [PulselinePrefs orangeThresholdPercent]) vCol = [NSColor systemOrangeColor];
+        cpuR.valueLabel.textColor = vCol;
+        if (cpuR.sparkline) cpuR.sparkline.values = snapshot.cpuHistory ?: @[];
+        if (cpu && cpuR.kvValueLabels.count >= 3) {
+            NSUInteger idx = 0;
+            cpuR.kvValueLabels[idx++].stringValue = [NSString stringWithFormat:@"%.1f%% / %.1f%% / %.1f%%", cpu.userPercent, cpu.systemPercent, cpu.idlePercent];
+            if (cpu.hasPEBreakdown && idx < cpuR.kvValueLabels.count) {
+                cpuR.kvValueLabels[idx++].stringValue = [NSString stringWithFormat:@"%.0f%% / %.0f%%", cpu.pCorePercent, cpu.eCorePercent];
+            }
+            if (idx < cpuR.kvValueLabels.count) {
+                cpuR.kvValueLabels[idx++].stringValue = [NSString stringWithFormat:@"%.2f · %.2f · %.2f", cpu.load1m, cpu.load5m, cpu.load15m];
+            }
+            if (idx < cpuR.kvValueLabels.count) {
+                cpuR.kvValueLabels[idx++].stringValue = [PulselinePrefs formatDuration:cpu.uptimeSeconds];
+            }
+        }
+    }
+
+    PulselineSectionRefs *gpuR = _sections[@"gpu"];
+    if (gpuR && snapshot.gpu && snapshot.gpu.available) {
+        GPUReading *gpu = snapshot.gpu;
+        gpuR.valueLabel.stringValue = [NSString stringWithFormat:@"%.0f%%", gpu.utilizationPercent];
+        NSColor *vCol = [NSColor labelColor];
+        if (gpu.utilizationPercent >= [PulselinePrefs redThresholdPercent]) vCol = [NSColor systemRedColor];
+        else if (gpu.utilizationPercent >= [PulselinePrefs orangeThresholdPercent]) vCol = [NSColor systemOrangeColor];
+        gpuR.valueLabel.textColor = vCol;
+        if (gpuR.sparkline) gpuR.sparkline.values = snapshot.gpuHistory ?: @[];
+        NSUInteger idx = 0;
+        if (gpu.modelName.length > 0 && idx < gpuR.kvValueLabels.count) gpuR.kvValueLabels[idx++].stringValue = gpu.modelName;
+        if (gpu.inUseMemoryBytes > 0 && idx < gpuR.kvValueLabels.count) gpuR.kvValueLabels[idx++].stringValue = [PulselinePrefs formatBytes:gpu.inUseMemoryBytes];
+    }
+
+    PulselineSectionRefs *ramR = _sections[@"ram"];
+    if (ramR) {
+        MemoryReading *mem = snapshot.memory;
+        ramR.valueLabel.stringValue = mem ? [NSString stringWithFormat:@"%@ / %@", [PulselinePrefs formatBytes:mem.usedBytes], [PulselinePrefs formatBytes:mem.totalBytes]] : @"--";
+        NSColor *vCol = [NSColor labelColor];
+        if (mem.usedPercent >= [PulselinePrefs redThresholdPercent]) vCol = [NSColor systemRedColor];
+        else if (mem.usedPercent >= [PulselinePrefs orangeThresholdPercent]) vCol = [NSColor systemOrangeColor];
+        ramR.valueLabel.textColor = vCol;
+        if (ramR.sparkline) ramR.sparkline.values = snapshot.ramHistory ?: @[];
+        if (mem && ramR.kvValueLabels.count == 3) {
+            NSString *pStr = (mem.pressureLevel == PulselineMemoryPressureCritical) ? L(@"Critical") :
+                             (mem.pressureLevel == PulselineMemoryPressureWarning) ? L(@"Warning") : L(@"Normal");
+            ramR.kvValueLabels[0].stringValue = pStr;
+            ramR.kvValueLabels[1].stringValue = [NSString stringWithFormat:@"%@ / %@ / %@",
+                                                 [PulselinePrefs formatBytes:mem.appBytes],
+                                                 [PulselinePrefs formatBytes:mem.wiredBytes],
+                                                 [PulselinePrefs formatBytes:mem.compressedBytes]];
+            ramR.kvValueLabels[2].stringValue = [NSString stringWithFormat:@"%@ / %@",
+                                                 [PulselinePrefs formatBytes:mem.cachedBytes],
+                                                 [PulselinePrefs formatBytes:mem.swapUsedBytes]];
+        }
+    }
+
+    PulselineSectionRefs *netR = _sections[@"network"];
+    if (netR) {
+        NetworkReading *net = snapshot.network;
+        netR.valueLabel.stringValue = net ? [NSString stringWithFormat:@"↓%@  ↑%@",
+                                             [PulselinePrefs formatRateBytesPerSec:net.downBytesPerSec],
+                                             [PulselinePrefs formatRateBytesPerSec:net.upBytesPerSec]] : @"--";
+        if (netR.sparkline) netR.sparkline.values = snapshot.netDownHistory ?: @[];
+        if (net) {
+            NSUInteger idx = 0;
+            if (idx < netR.kvValueLabels.count) {
+                netR.kvValueLabels[idx++].stringValue = net.primaryInterface.length > 0
+                    ? (net.interfaceDisplayName.length > 0 ? [NSString stringWithFormat:@"%@ (%@)", net.interfaceDisplayName, net.primaryInterface] : net.primaryInterface)
+                    : @"--";
+            }
+            if (net.localIPv4.length > 0 && idx < netR.kvValueLabels.count) {
+                netR.kvValueLabels[idx++].stringValue = net.localIPv4;
+            }
+            if (idx < netR.kvValueLabels.count) {
+                netR.kvValueLabels[idx++].stringValue = [NSString stringWithFormat:@"%@ / %@",
+                                                         [PulselinePrefs formatBytes:net.sessionDownBytes],
+                                                         [PulselinePrefs formatBytes:net.sessionUpBytes]];
+            }
+        }
+    }
+
+    PulselineSectionRefs *diskR = _sections[@"disk"];
+    if (diskR && snapshot.disk) {
+        DiskReading *disk = snapshot.disk;
+        diskR.valueLabel.stringValue = disk.rootTotalBytes > 0
+            ? [NSString stringWithFormat:@"%@ %@", [PulselinePrefs formatBytes:disk.rootFreeBytes], L(@"free")]
+            : @"--";
+        NSUInteger idx = 0;
+        if (idx < diskR.kvValueLabels.count) {
+            diskR.kvValueLabels[idx++].stringValue = [NSString stringWithFormat:@"%@ / %@",
+                                                      [PulselinePrefs formatRateBytesPerSec:disk.readBytesPerSec],
+                                                      [PulselinePrefs formatRateBytesPerSec:disk.writeBytesPerSec]];
+        }
+        for (DiskVolumeInfo *vol in disk.volumes) {
+            if (idx < diskR.kvValueLabels.count) {
+                diskR.kvValueLabels[idx++].stringValue = [NSString stringWithFormat:@"%@ / %@ (%.0f%%)",
+                                                          [PulselinePrefs formatBytes:vol.usedBytes],
+                                                          [PulselinePrefs formatBytes:vol.totalBytes],
+                                                          vol.usedPercent];
+            }
+        }
+    }
+
+    PulselineSectionRefs *batR = _sections[@"battery"];
+    if (batR && snapshot.battery && snapshot.battery.hasBattery) {
+        BatteryReading *bat = snapshot.battery;
+        NSString *stateStr = bat.isCharging ? L(@"Charging") : (bat.isPluggedIn ? L(@"Plugged in") : L(@"On battery"));
+        batR.valueLabel.stringValue = [NSString stringWithFormat:@"%.0f%% · %@", bat.chargePercent, stateStr];
+        batR.valueLabel.textColor = (!bat.isPluggedIn && bat.chargePercent <= 15.0) ? [NSColor systemRedColor] : [NSColor labelColor];
+        NSUInteger idx = 0;
+        if (bat.timeRemainingMinutes >= 0 && idx < batR.kvValueLabels.count) {
+            NSInteger hrs = bat.timeRemainingMinutes / 60;
+            NSInteger mins = bat.timeRemainingMinutes % 60;
+            batR.kvValueLabels[idx++].stringValue = (hrs > 0)
+                ? [NSString stringWithFormat:@"%ldh %ldm", (long)hrs, (long)mins]
+                : [NSString stringWithFormat:@"%ldm", (long)mins];
+        }
+        if (!isnan(bat.powerWatts) && idx < batR.kvValueLabels.count) {
+            batR.kvValueLabels[idx++].stringValue = [NSString stringWithFormat:@"%+.1f W", bat.powerWatts];
+        }
+        if (bat.healthPercent >= 0.0 && idx < batR.kvValueLabels.count) {
+            batR.kvValueLabels[idx++].stringValue = [NSString stringWithFormat:@"%.0f%%", bat.healthPercent];
+        }
+        if (bat.cycleCount >= 0 && idx < batR.kvValueLabels.count) {
+            batR.kvValueLabels[idx++].stringValue = [NSString stringWithFormat:@"%ld", (long)bat.cycleCount];
+        }
+        if (bat.adapterWatts > 0 && idx < batR.kvValueLabels.count) {
+            batR.kvValueLabels[idx++].stringValue = [NSString stringWithFormat:@"%ld W", (long)bat.adapterWatts];
+        }
+    }
+
+    [self populateTopAppsRows:snapshot.processes];
 }
 
 @end
@@ -650,33 +777,54 @@
 @property (nonatomic, strong) NSPopover *popover;
 @property (nonatomic, strong) PulselinePopoverViewController *popoverVC;
 @property (nonatomic, copy) NSString *lastRenderSignature;
+@property (nonatomic, strong, nullable) id flagsMonitor;
 @end
 
 @implementation StatusItemController
+
++ (NSImage *)cachedSymbol:(NSString *)symbolName {
+    static NSMutableDictionary<NSString *, NSImage *> *sCache = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        sCache = [NSMutableDictionary dictionary];
+    });
+    NSImage *img = sCache[symbolName];
+    if (!img) {
+        img = [NSImage imageWithSystemSymbolName:symbolName accessibilityDescription:nil];
+        if (img) {
+            NSImageSymbolConfiguration *cfg = [NSImageSymbolConfiguration configurationWithPointSize:11.0 weight:NSFontWeightMedium];
+            img = [img imageWithSymbolConfiguration:cfg];
+            [img setTemplate:YES];
+            sCache[symbolName] = img;
+        }
+    }
+    return img;
+}
 
 - (instancetype)init {
     self = [super init];
     if (self) {
         _statusItem = [[NSStatusBar systemStatusBar] statusItemWithLength:NSVariableStatusItemLength];
-        _statusItem.button.target = self;
-        _statusItem.button.action = @selector(togglePopover:);
-        [self updateStatusButtonWithSnapshot:nil];
+        _statusItem.autosaveName = @"io.github.tikacrazy.pulseline";
+        NSStatusBarButton *btn = _statusItem.button;
+        btn.target = self;
+        btn.action = @selector(togglePopover:);
 
         _popoverVC = [[PulselinePopoverViewController alloc] init];
         __weak typeof(self) weakSelf = self;
         _popoverVC.onOpenSettings = ^{
-            [weakSelf closePopover];
             if (weakSelf.onOpenSettings) weakSelf.onOpenSettings();
         };
         _popoverVC.onCheckForUpdates = ^{
-            [weakSelf closePopover];
             if (weakSelf.onCheckForUpdates) weakSelf.onCheckForUpdates();
         };
 
         _popover = [[NSPopover alloc] init];
-        _popover.contentViewController = _popoverVC;
         _popover.behavior = NSPopoverBehaviorTransient;
+        _popover.contentViewController = _popoverVC;
         _popover.delegate = self;
+
+        [self updateStatusButtonWithSnapshot:nil];
 
         [[NSNotificationCenter defaultCenter] addObserver:self
                                                  selector:@selector(onMetricsUpdated:)
@@ -692,6 +840,10 @@
 
 - (void)dealloc {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
+    if (_flagsMonitor) {
+        [NSEvent removeMonitor:_flagsMonitor];
+        _flagsMonitor = nil;
+    }
 }
 
 - (void)onMetricsUpdated:(NSNotification *)note {
@@ -719,11 +871,8 @@
             NSForegroundColorAttributeName: color
         }]];
     }
-    NSImage *sym = [NSImage imageWithSystemSymbolName:symbolName accessibilityDescription:nil];
+    NSImage *sym = [StatusItemController cachedSymbol:symbolName];
     if (sym) {
-        NSImageSymbolConfiguration *cfg = [NSImageSymbolConfiguration configurationWithPointSize:11.0 weight:NSFontWeightMedium];
-        sym = [sym imageWithSymbolConfiguration:cfg];
-        [sym setTemplate:YES];
         NSTextAttachment *att = [[NSTextAttachment alloc] init];
         att.image = sym;
         NSSize sz = sym.size;
@@ -738,6 +887,21 @@
         NSFontAttributeName: font,
         NSForegroundColorAttributeName: color
     }]];
+}
+
+- (NSImage *)labeledMiniChart:(NSString *)tag values:(NSArray<NSNumber *> *)values maxVal:(double)maxVal tint:(nullable NSColor *)tint {
+    NSImage *base = PulselineMakeMiniChartImage(values, maxVal, NSMakeSize(30, 18), tint);
+    NSImage *img = [NSImage imageWithSize:NSMakeSize(30, 18) flipped:NO drawingHandler:^BOOL(NSRect dstRect) {
+        [base drawInRect:dstRect fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1.0];
+        NSDictionary *attrs = @{
+            NSFontAttributeName: [NSFont systemFontOfSize:7.0 weight:NSFontWeightBold],
+            NSForegroundColorAttributeName: (tint ?: [NSColor labelColor])
+        };
+        [tag drawAtPoint:NSMakePoint(3.0, 8.5) withAttributes:attrs];
+        return YES;
+    }];
+    [img setTemplate:(tint == nil)];
+    return img;
 }
 
 - (void)updateStatusButtonWithSnapshot:(nullable MetricsSnapshot *)snapshot {
@@ -778,27 +942,27 @@
         if (showCPU && snapshot.cpu) {
             NSColor *c = [self colorForPercent:snapshot.cpu.totalPercent];
             if (c) anyAlert = YES;
-            [charts addObject:PulselineMakeMiniChartImage(snapshot.cpuHistory ?: @[], 100.0, NSMakeSize(28, 18), c)];
+            [charts addObject:[self labeledMiniChart:@"C" values:(snapshot.cpuHistory ?: @[]) maxVal:100.0 tint:c]];
         }
         if (showGPU && snapshot.gpu) {
             NSColor *c = [self colorForPercent:snapshot.gpu.utilizationPercent];
             if (c) anyAlert = YES;
-            [charts addObject:PulselineMakeMiniChartImage(snapshot.gpuHistory ?: @[], 100.0, NSMakeSize(28, 18), c)];
+            [charts addObject:[self labeledMiniChart:@"G" values:(snapshot.gpuHistory ?: @[]) maxVal:100.0 tint:c]];
         }
         if (showRAM && snapshot.memory) {
             NSColor *c = [self colorForPercent:snapshot.memory.usedPercent];
             if (c) anyAlert = YES;
-            [charts addObject:PulselineMakeMiniChartImage(snapshot.ramHistory ?: @[], 100.0, NSMakeSize(28, 18), c)];
+            [charts addObject:[self labeledMiniChart:@"R" values:(snapshot.ramHistory ?: @[]) maxVal:100.0 tint:c]];
         }
         if (showNet && snapshot.network) {
-            [charts addObject:PulselineMakeMiniChartImage(snapshot.netDownHistory ?: @[], 0.0, NSMakeSize(28, 18), nil)];
+            [charts addObject:[self labeledMiniChart:@"N" values:(snapshot.netDownHistory ?: @[]) maxVal:0.0 tint:nil]];
         }
-        CGFloat totalW = charts.count * 28.0 + (charts.count > 1 ? (charts.count - 1) * 4.0 : 0.0);
-        NSImage *combined = [NSImage imageWithSize:NSMakeSize(MAX(28, totalW), 18) flipped:NO drawingHandler:^BOOL(NSRect dstRect) {
+        CGFloat totalW = charts.count * 30.0 + (charts.count > 1 ? (charts.count - 1) * 4.0 : 0.0);
+        NSImage *combined = [NSImage imageWithSize:NSMakeSize(MAX(30, totalW), 18) flipped:NO drawingHandler:^BOOL(NSRect dstRect) {
             CGFloat x = 0;
             for (NSImage *ch in charts) {
-                [ch drawInRect:NSMakeRect(x, 0, 28, 18) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1.0];
-                x += 32.0;
+                [ch drawInRect:NSMakeRect(x, 0, 30, 18) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1.0];
+                x += 34.0;
             }
             return YES;
         }];
@@ -865,28 +1029,28 @@
         return;
     }
 
-    // CompactText with crisp SF Symbols
+    // CompactText with cached SF Symbols + fixed-width padded digits
     NSMutableArray<NSString *> *sigParts = [NSMutableArray array];
     NSColor *alertCol = nil;
     if (showCPU && snapshot.cpu) {
-        [sigParts addObject:[NSString stringWithFormat:@"C%.0f", snapshot.cpu.totalPercent]];
+        [sigParts addObject:[NSString stringWithFormat:@"C%2.0f", snapshot.cpu.totalPercent]];
         alertCol = [self colorForPercent:snapshot.cpu.totalPercent];
     }
     if (showGPU && snapshot.gpu) {
-        [sigParts addObject:[NSString stringWithFormat:@"G%.0f", snapshot.gpu.utilizationPercent]];
+        [sigParts addObject:[NSString stringWithFormat:@"G%2.0f", snapshot.gpu.utilizationPercent]];
         NSColor *gc = [self colorForPercent:snapshot.gpu.utilizationPercent];
         if (gc == [NSColor systemRedColor] || (!alertCol && gc)) alertCol = gc;
     }
     if (showRAM && snapshot.memory) {
-        [sigParts addObject:[NSString stringWithFormat:@"R%.0f", snapshot.memory.usedPercent]];
+        [sigParts addObject:[NSString stringWithFormat:@"R%2.0f", snapshot.memory.usedPercent]];
         NSColor *rc = [self colorForPercent:snapshot.memory.usedPercent];
         if (rc == [NSColor systemRedColor] || (!alertCol && rc)) alertCol = rc;
     }
     if (showDisk && snapshot.disk) {
-        [sigParts addObject:[NSString stringWithFormat:@"D%.0f", snapshot.disk.rootUsedPercent]];
+        [sigParts addObject:[NSString stringWithFormat:@"D%2.0f", snapshot.disk.rootUsedPercent]];
     }
     if (showBatt && snapshot.battery) {
-        [sigParts addObject:[NSString stringWithFormat:@"B%.0f", snapshot.battery.chargePercent]];
+        [sigParts addObject:[NSString stringWithFormat:@"B%2.0f", snapshot.battery.chargePercent]];
     }
     NSString *netDownStr = nil;
     NSString *netUpStr = nil;
@@ -899,25 +1063,25 @@
     if ([_lastRenderSignature isEqualToString:sig]) return;
     _lastRenderSignature = sig;
 
-    NSFont *font = [NSFont monospacedDigitSystemFontOfSize:12.0 weight:NSFontWeightMedium];
+    NSFont *font = [NSFont monospacedDigitSystemFontOfSize:11.5 weight:NSFontWeightMedium];
     NSColor *fg = alertCol ?: [NSColor labelColor];
     NSMutableAttributedString *attr = [[NSMutableAttributedString alloc] init];
 
     if (showCPU && snapshot.cpu) {
-        [self appendSymbol:@"cpu" text:[NSString stringWithFormat:@"%.0f%%", snapshot.cpu.totalPercent] toAttributedString:attr font:font color:fg];
+        [self appendSymbol:@"cpu" text:[NSString stringWithFormat:@"%2.0f%%", snapshot.cpu.totalPercent] toAttributedString:attr font:font color:fg];
     }
     if (showGPU && snapshot.gpu) {
-        [self appendSymbol:@"square.grid.2x2" text:[NSString stringWithFormat:@"%.0f%%", snapshot.gpu.utilizationPercent] toAttributedString:attr font:font color:fg];
+        [self appendSymbol:@"square.grid.2x2" text:[NSString stringWithFormat:@"%2.0f%%", snapshot.gpu.utilizationPercent] toAttributedString:attr font:font color:fg];
     }
     if (showRAM && snapshot.memory) {
-        [self appendSymbol:@"memorychip" text:[NSString stringWithFormat:@"%.0f%%", snapshot.memory.usedPercent] toAttributedString:attr font:font color:fg];
+        [self appendSymbol:@"memorychip" text:[NSString stringWithFormat:@"%2.0f%%", snapshot.memory.usedPercent] toAttributedString:attr font:font color:fg];
     }
     if (showDisk && snapshot.disk) {
-        [self appendSymbol:@"internaldrive" text:[NSString stringWithFormat:@"%.0f%%", snapshot.disk.rootUsedPercent] toAttributedString:attr font:font color:fg];
+        [self appendSymbol:@"internaldrive" text:[NSString stringWithFormat:@"%2.0f%%", snapshot.disk.rootUsedPercent] toAttributedString:attr font:font color:fg];
     }
     if (showBatt && snapshot.battery) {
         NSString *bSym = snapshot.battery.isCharging ? @"battery.100percent.bolt" : @"battery.100percent";
-        [self appendSymbol:bSym text:[NSString stringWithFormat:@"%.0f%%", snapshot.battery.chargePercent] toAttributedString:attr font:font color:fg];
+        [self appendSymbol:bSym text:[NSString stringWithFormat:@"%2.0f%%", snapshot.battery.chargePercent] toAttributedString:attr font:font color:fg];
     }
     if (showNet && snapshot.network) {
         [self appendSymbol:@"arrow.down" text:netDownStr toAttributedString:attr font:font color:fg];
@@ -931,10 +1095,21 @@
 
 - (void)popoverWillShow:(NSNotification *)notification {
     [MetricsMonitor sharedMonitor].fullScanEnabled = YES;
+    if (!_flagsMonitor) {
+        __weak typeof(self) weakSelf = self;
+        _flagsMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskFlagsChanged handler:^NSEvent * _Nullable(NSEvent * _Nonnull event) {
+            [weakSelf.popoverVC refreshQuitButtonsForModifierChange];
+            return event;
+        }];
+    }
 }
 
 - (void)popoverDidClose:(NSNotification *)notification {
     [MetricsMonitor sharedMonitor].fullScanEnabled = NO;
+    if (_flagsMonitor) {
+        [NSEvent removeMonitor:_flagsMonitor];
+        _flagsMonitor = nil;
+    }
 }
 
 - (void)togglePopover:(id)sender {

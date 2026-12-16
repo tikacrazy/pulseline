@@ -3,6 +3,7 @@
 #import "AppLanguage.h"
 #import "Prefs.h"
 #import "Localization.h"
+#import "BatteryMetrics.h"
 #import <ServiceManagement/ServiceManagement.h>
 
 @implementation SettingsWindowController {
@@ -99,17 +100,21 @@
     _redPopup.target = self;
     _redPopup.action = @selector(onThresholdChanged:);
 
-    [views addObject:[SettingsKit cardWithRows:@[
+    BOOL hasBatt = [BatteryMetrics machineHasBattery];
+    NSMutableArray<NSView *> *menuRows = [NSMutableArray arrayWithArray:@[
         [SettingsKit rowWithTitle:L(@"Display style") subtitle:nil control:_stylePopup],
         [SettingsKit rowWithTitle:L(@"CPU") subtitle:nil control:[self makePrefSwitchForKey:PulselineShowCPUKey]],
         [SettingsKit rowWithTitle:L(@"GPU") subtitle:nil control:[self makePrefSwitchForKey:PulselineShowGPUKey]],
         [SettingsKit rowWithTitle:L(@"RAM") subtitle:nil control:[self makePrefSwitchForKey:PulselineShowRAMKey]],
         [SettingsKit rowWithTitle:L(@"Network") subtitle:nil control:[self makePrefSwitchForKey:PulselineShowNetworkKey]],
-        [SettingsKit rowWithTitle:L(@"Disk") subtitle:nil control:[self makePrefSwitchForKey:PulselineShowDiskKey]],
-        [SettingsKit rowWithTitle:L(@"Battery") subtitle:nil control:[self makePrefSwitchForKey:PulselineShowBatteryKey]],
-        [SettingsKit rowWithTitle:L(@"Warning threshold (orange)") subtitle:nil control:_orangePopup],
-        [SettingsKit rowWithTitle:L(@"Critical threshold (red)") subtitle:nil control:_redPopup]
-    ]]];
+        [SettingsKit rowWithTitle:L(@"Disk") subtitle:nil control:[self makePrefSwitchForKey:PulselineShowDiskKey]]
+    ]];
+    if (hasBatt) {
+        [menuRows addObject:[SettingsKit rowWithTitle:L(@"Battery") subtitle:nil control:[self makePrefSwitchForKey:PulselineShowBatteryKey]]];
+    }
+    [menuRows addObject:[SettingsKit rowWithTitle:L(@"Warning threshold (orange)") subtitle:nil control:_orangePopup]];
+    [menuRows addObject:[SettingsKit rowWithTitle:L(@"Critical threshold (red)") subtitle:nil control:_redPopup]];
+    [views addObject:[SettingsKit cardWithRows:menuRows]];
 
     // 3. Refresh & Network
     [views addObject:[SettingsKit sectionTitle:L(@"Updates & Network") symbol:@"waveform.path.ecg" color:[NSColor systemGreenColor]]];
@@ -136,15 +141,18 @@
 
     // 4. Popover Panel
     [views addObject:[SettingsKit sectionTitle:L(@"Popover Panel") symbol:@"rectangle.stack" color:[NSColor systemPurpleColor]]];
-    [views addObject:[SettingsKit cardWithRows:@[
+    NSMutableArray<NSView *> *panelRows = [NSMutableArray arrayWithArray:@[
         [SettingsKit rowWithTitle:L(@"CPU") subtitle:nil control:[self makePrefSwitchForKey:PulselinePanelShowCPUKey]],
         [SettingsKit rowWithTitle:L(@"GPU") subtitle:nil control:[self makePrefSwitchForKey:PulselinePanelShowGPUKey]],
         [SettingsKit rowWithTitle:L(@"RAM") subtitle:nil control:[self makePrefSwitchForKey:PulselinePanelShowRAMKey]],
         [SettingsKit rowWithTitle:L(@"Network") subtitle:nil control:[self makePrefSwitchForKey:PulselinePanelShowNetworkKey]],
-        [SettingsKit rowWithTitle:L(@"Disk") subtitle:nil control:[self makePrefSwitchForKey:PulselinePanelShowDiskKey]],
-        [SettingsKit rowWithTitle:L(@"Battery") subtitle:nil control:[self makePrefSwitchForKey:PulselinePanelShowBatteryKey]],
-        [SettingsKit rowWithTitle:L(@"Top Apps") subtitle:nil control:[self makePrefSwitchForKey:PulselinePanelShowTopAppsKey]]
-    ]]];
+        [SettingsKit rowWithTitle:L(@"Disk") subtitle:nil control:[self makePrefSwitchForKey:PulselinePanelShowDiskKey]]
+    ]];
+    if (hasBatt) {
+        [panelRows addObject:[SettingsKit rowWithTitle:L(@"Battery") subtitle:nil control:[self makePrefSwitchForKey:PulselinePanelShowBatteryKey]]];
+    }
+    [panelRows addObject:[SettingsKit rowWithTitle:L(@"Top Apps") subtitle:nil control:[self makePrefSwitchForKey:PulselinePanelShowTopAppsKey]]];
+    [views addObject:[SettingsKit cardWithRows:panelRows]];
 
     NSStackView *form = [SettingsKit formWithViews:views width:440];
     [SettingsKit installForm:form inWindow:self.window];

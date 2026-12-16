@@ -36,11 +36,13 @@ BOOL PulselineIsQuitProtected(NSString * _Nullable bundleId,
 void PulselineAggregateAndSortTopApps(NSArray<AppProcessSummary *> *items,
                                       NSUInteger limit,
                                       NSArray<AppProcessSummary *> * _Nonnull * _Nonnull outTopCPU,
-                                      NSArray<AppProcessSummary *> * _Nonnull * _Nonnull outTopRAM);
+                                      NSArray<AppProcessSummary *> * _Nonnull * _Nonnull outTopRAM,
+                                      NSArray<AppProcessSummary *> * _Nullable * _Nullable outTopEnergy);
 
 @interface ProcessReading : NSObject
 @property (nonatomic, copy) NSArray<AppProcessSummary *> *topCPUApps;
 @property (nonatomic, copy) NSArray<AppProcessSummary *> *topRAMApps;
+@property (nonatomic, copy) NSArray<AppProcessSummary *> *topEnergyApps;
 @end
 
 @interface ProcessMetrics : NSObject

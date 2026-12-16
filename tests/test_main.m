@@ -219,7 +219,7 @@ static void testProcesses(void) {
 
     NSArray<AppProcessSummary *> *topCPU = nil;
     NSArray<AppProcessSummary *> *topRAM = nil;
-    PulselineAggregateAndSortTopApps(items, 5, &topCPU, &topRAM);
+    PulselineAggregateAndSortTopApps(items, 5, &topCPU, &topRAM, nil);
     CHECK(topCPU.count == 5, "topCPU capped at 5");
     CHECK(topRAM.count == 5, "topRAM capped at 5");
     CHECK([topCPU[0].groupKey isEqualToString:@"app7"], "topCPU[0] is app7");
