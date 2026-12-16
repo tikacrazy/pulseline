@@ -1,6 +1,7 @@
 #import <Foundation/Foundation.h>
 #import "CPUMetrics.h"
 #import "MemoryMetrics.h"
+#import "RingBuffer.h"
 #include <math.h>
 #include <string.h>
 
@@ -47,6 +48,17 @@ static void testMemory(void) {
     CHECK(PulselineParseMemoryPressureLevel(4) == PulselineMemoryPressureCritical, "pressure 4 = Critical");
 }
 
+static void testRingBuffer(void) {
+    PulselineRingBuffer *rb = [[PulselineRingBuffer alloc] initWithCapacity:60];
+    for (int i = 1; i <= 75; i++) {
+        [rb appendValue:(double)i];
+    }
+    NSArray<NSNumber *> *vals = rb.values;
+    CHECK(vals.count == 60, "ring buffer caps at 60 items");
+    CHECK_NEAR(vals.firstObject.doubleValue, 16.0, 0.001, "ring buffer drops oldest (first is 16)");
+    CHECK_NEAR(vals.lastObject.doubleValue, 75.0, 0.001, "ring buffer keeps newest (last is 75)");
+}
+
 static void testHardware(void) {
     CPUMetrics *cm = [[CPUMetrics alloc] init];
     [cm sample];
@@ -64,6 +76,7 @@ int main(int argc, const char *argv[]) {
         BOOL unitOnly = (argc > 1 && strcmp(argv[1], "--unit-only") == 0);
         testCPU();
         testMemory();
+        testRingBuffer();
         if (!unitOnly) {
             testHardware();
         }

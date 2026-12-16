@@ -1,9 +1,11 @@
 #import "AppDelegate.h"
-#import "Localization.h"
+#import "Prefs.h"
+#import "MetricsMonitor.h"
+#import "StatusItemController.h"
 #import "UpdateChecker.h"
 
 @interface AppDelegate ()
-@property (nonatomic, strong) NSStatusItem *statusItem;
+@property (nonatomic, strong) StatusItemController *statusController;
 @property (nonatomic, strong) UpdateChecker *updateChecker;
 @end
 
@@ -11,22 +13,25 @@
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
     [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+    [PulselinePrefs registerDefaults];
 
     self.updateChecker = [[UpdateChecker alloc] initWithRepository:@"tikacrazy/pulseline" defaultsPrefix:@"Pulseline"];
+    self.statusController = [[StatusItemController alloc] init];
 
-    self.statusItem = [[NSStatusBar systemStatusBar] statusItemWithLength:NSVariableStatusItemLength];
-    NSImage *img = [NSImage imageWithSystemSymbolName:@"waveform.path.ecg" accessibilityDescription:@"Pulseline"];
-    if (img) {
-        [img setTemplate:YES];
-        self.statusItem.button.image = img;
-    } else {
-        self.statusItem.button.title = @"Pulseline";
+    __weak typeof(self) weakSelf = self;
+    self.statusController.onCheckForUpdates = ^{
+        [weakSelf.updateChecker checkNow];
+    };
+
+    [[MetricsMonitor sharedMonitor] start];
+
+    if ([[NSUserDefaults standardUserDefaults] boolForKey:PulselineCheckForUpdatesKey]) {
+        [self.updateChecker checkInBackgroundIfDue];
     }
+}
 
-    NSMenu *menu = [[NSMenu alloc] init];
-    NSMenuItem *quitItem = [[NSMenuItem alloc] initWithTitle:L(@"Quit Pulseline") action:@selector(terminate:) keyEquivalent:@"q"];
-    [menu addItem:quitItem];
-    self.statusItem.menu = menu;
+- (void)applicationWillTerminate:(NSNotification *)notification {
+    [[MetricsMonitor sharedMonitor] stop];
 }
 
 @end

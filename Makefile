@@ -54,13 +54,13 @@ probe:
 test:
 	@mkdir -p $(BUILD_DIR)
 	@clang -fobjc-arc -O2 -Wall -mmacosx-version-min=14.0 -framework Foundation -Isrc -Isrc/Metrics \
-		tests/test_main.m src/Metrics/CPUMetrics.m src/Metrics/MemoryMetrics.m -o $(BUILD_DIR)/test_runner
+		tests/test_main.m src/Metrics/CPUMetrics.m src/Metrics/MemoryMetrics.m src/RingBuffer.m -o $(BUILD_DIR)/test_runner
 	@$(BUILD_DIR)/test_runner
 
 test-unit:
 	@mkdir -p $(BUILD_DIR)
 	@clang -fobjc-arc -O2 -Wall -mmacosx-version-min=14.0 -framework Foundation -Isrc -Isrc/Metrics \
-		tests/test_main.m src/Metrics/CPUMetrics.m src/Metrics/MemoryMetrics.m -o $(BUILD_DIR)/test_runner
+		tests/test_main.m src/Metrics/CPUMetrics.m src/Metrics/MemoryMetrics.m src/RingBuffer.m -o $(BUILD_DIR)/test_runner
 	@$(BUILD_DIR)/test_runner --unit-only
 
 help:
