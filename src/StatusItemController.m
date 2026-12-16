@@ -102,7 +102,30 @@
     [self updateWithSnapshot:_lastSnapshot];
 }
 
+- (NSView *)makeIconBadge:(NSString *)symbolName color:(NSColor *)color size:(CGFloat)size {
+    NSView *badge = [[NSView alloc] init];
+    badge.wantsLayer = YES;
+    badge.layer.cornerRadius = 4.5;
+    badge.layer.backgroundColor = [color colorWithAlphaComponent:0.16].CGColor;
+    badge.translatesAutoresizingMaskIntoConstraints = NO;
+    [badge.widthAnchor constraintEqualToConstant:size].active = YES;
+    [badge.heightAnchor constraintEqualToConstant:size].active = YES;
+
+    NSImage *img = [NSImage imageWithSystemSymbolName:symbolName accessibilityDescription:nil];
+    img = [img imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:(size * 0.58) weight:NSFontWeightSemibold]];
+    NSImageView *iv = [NSImageView imageViewWithImage:img ?: [NSImage new]];
+    iv.contentTintColor = color;
+    iv.translatesAutoresizingMaskIntoConstraints = NO;
+    [badge addSubview:iv];
+    [NSLayoutConstraint activateConstraints:@[
+        [iv.centerXAnchor constraintEqualToAnchor:badge.centerXAnchor],
+        [iv.centerYAnchor constraintEqualToAnchor:badge.centerYAnchor]
+    ]];
+    return badge;
+}
+
 - (NSView *)makeSectionCard:(NSString *)secId
+                     symbol:(NSString *)symbolName
                       title:(NSString *)title
                       value:(NSString *)valText
                  valueColor:(nullable NSColor *)valColor
@@ -114,8 +137,10 @@
 
     NSView *card = [[NSView alloc] init];
     card.wantsLayer = YES;
-    card.layer.cornerRadius = 8.0;
+    card.layer.cornerRadius = 10.0;
     card.layer.backgroundColor = [NSColor controlBackgroundColor].CGColor;
+    card.layer.borderWidth = 0.5;
+    card.layer.borderColor = [[NSColor separatorColor] colorWithAlphaComponent:0.4].CGColor;
     card.translatesAutoresizingMaskIntoConstraints = NO;
     [card.widthAnchor constraintEqualToConstant:316].active = YES;
 
@@ -129,34 +154,49 @@
     [hdr.widthAnchor constraintEqualToConstant:296].active = YES;
     [hdr.heightAnchor constraintEqualToConstant:22].active = YES;
 
-    NSString *chev = collapsed ? @"▸" : @"▾";
-    NSTextField *tLbl = [self makeLabel:[NSString stringWithFormat:@"%@ %@", chev, title] size:12.5 weight:NSFontWeightSemibold color:[NSColor labelColor]];
-    NSTextField *vLbl = [self makeLabel:valText size:12.5 weight:NSFontWeightSemibold color:(valColor ?: [NSColor labelColor])];
+    NSView *badge = [self makeIconBadge:symbolName color:lineColor size:18.0];
+    NSImage *chevImg = [NSImage imageWithSystemSymbolName:(collapsed ? @"chevron.right" : @"chevron.down") accessibilityDescription:nil];
+    chevImg = [chevImg imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:9.0 weight:NSFontWeightBold]];
+    NSImageView *chevView = [NSImageView imageViewWithImage:chevImg ?: [NSImage new]];
+    chevView.contentTintColor = [NSColor tertiaryLabelColor];
+    chevView.translatesAutoresizingMaskIntoConstraints = NO;
+
+    NSTextField *tLbl = [self makeLabel:title size:12.5 weight:NSFontWeightSemibold color:[NSColor labelColor]];
+    NSTextField *vLbl = [self makeLabel:valText size:12.0 weight:NSFontWeightSemibold color:(valColor ?: [NSColor labelColor])];
+    vLbl.font = [NSFont monospacedDigitSystemFontOfSize:12.0 weight:NSFontWeightSemibold];
     vLbl.alignment = NSTextAlignmentRight;
     tLbl.translatesAutoresizingMaskIntoConstraints = NO;
     vLbl.translatesAutoresizingMaskIntoConstraints = NO;
+    [hdr addSubview:badge];
     [hdr addSubview:tLbl];
+    [hdr addSubview:chevView];
     [hdr addSubview:vLbl];
 
     [NSLayoutConstraint activateConstraints:@[
-        [tLbl.leadingAnchor constraintEqualToAnchor:hdr.leadingAnchor],
+        [badge.leadingAnchor constraintEqualToAnchor:hdr.leadingAnchor],
+        [badge.centerYAnchor constraintEqualToAnchor:hdr.centerYAnchor],
+        [tLbl.leadingAnchor constraintEqualToAnchor:badge.trailingAnchor constant:7],
         [tLbl.centerYAnchor constraintEqualToAnchor:hdr.centerYAnchor],
+        [chevView.leadingAnchor constraintEqualToAnchor:tLbl.trailingAnchor constant:5],
+        [chevView.centerYAnchor constraintEqualToAnchor:hdr.centerYAnchor],
         [vLbl.trailingAnchor constraintEqualToAnchor:hdr.trailingAnchor],
         [vLbl.centerYAnchor constraintEqualToAnchor:hdr.centerYAnchor],
-        [tLbl.trailingAnchor constraintLessThanOrEqualToAnchor:vLbl.leadingAnchor constant:-8]
+        [chevView.trailingAnchor constraintLessThanOrEqualToAnchor:vLbl.leadingAnchor constant:-8]
     ]];
 
     NSMutableArray<NSView *> *items = [NSMutableArray arrayWithObject:hdr];
 
     if (!collapsed) {
-        SparklineView *spark = [[SparklineView alloc] initWithFrame:NSMakeRect(0, 0, 296, 36)];
-        spark.translatesAutoresizingMaskIntoConstraints = NO;
-        [spark.widthAnchor constraintEqualToConstant:296].active = YES;
-        [spark.heightAnchor constraintEqualToConstant:36].active = YES;
-        spark.lineColor = lineColor;
-        spark.maxValue = maxVal;
-        spark.values = history;
-        [items addObject:spark];
+        if (history.count > 0) {
+            SparklineView *spark = [[SparklineView alloc] initWithFrame:NSMakeRect(0, 0, 296, 36)];
+            spark.translatesAutoresizingMaskIntoConstraints = NO;
+            [spark.widthAnchor constraintEqualToConstant:296].active = YES;
+            [spark.heightAnchor constraintEqualToConstant:36].active = YES;
+            spark.lineColor = lineColor;
+            spark.maxValue = maxVal;
+            spark.values = history;
+            [items addObject:spark];
+        }
 
         [items addObjectsFromArray:details];
     }
@@ -308,6 +348,59 @@
 
     NSColor *rose = [NSColor colorWithSRGBRed:225/255.0 green:29/255.0 blue:72/255.0 alpha:1.0];
 
+    // Header bar with app icon badge, title, and compact icon buttons
+    NSView *topBar = [[NSView alloc] init];
+    topBar.translatesAutoresizingMaskIntoConstraints = NO;
+    [topBar.widthAnchor constraintEqualToConstant:316].active = YES;
+    [topBar.heightAnchor constraintEqualToConstant:24].active = YES;
+
+    NSView *appBadge = [self makeIconBadge:@"waveform.path.ecg" color:rose size:20.0];
+    NSTextField *appTitle = [self makeLabel:@"Pulseline" size:13.5 weight:NSFontWeightBold color:[NSColor labelColor]];
+    appTitle.translatesAutoresizingMaskIntoConstraints = NO;
+
+    NSButton *gearBtn = [NSButton buttonWithImage:([NSImage imageWithSystemSymbolName:@"gearshape" accessibilityDescription:L(@"Settings…")] ?: [NSImage new])
+                                           target:self
+                                           action:@selector(onSettingsClicked:)];
+    gearBtn.bordered = NO;
+    gearBtn.toolTip = L(@"Settings…");
+    gearBtn.contentTintColor = [NSColor secondaryLabelColor];
+    gearBtn.translatesAutoresizingMaskIntoConstraints = NO;
+
+    NSButton *updBtn = [NSButton buttonWithImage:([NSImage imageWithSystemSymbolName:@"arrow.clockwise.circle" accessibilityDescription:L(@"Check for Updates…")] ?: [NSImage new])
+                                          target:self
+                                          action:@selector(onUpdatesClicked:)];
+    updBtn.bordered = NO;
+    updBtn.toolTip = L(@"Check for Updates…");
+    updBtn.contentTintColor = [NSColor secondaryLabelColor];
+    updBtn.translatesAutoresizingMaskIntoConstraints = NO;
+
+    NSButton *pwrBtn = [NSButton buttonWithImage:([NSImage imageWithSystemSymbolName:@"power" accessibilityDescription:L(@"Quit")] ?: [NSImage new])
+                                          target:self
+                                          action:@selector(onQuitClicked:)];
+    pwrBtn.bordered = NO;
+    pwrBtn.toolTip = L(@"Quit");
+    pwrBtn.contentTintColor = [NSColor secondaryLabelColor];
+    pwrBtn.translatesAutoresizingMaskIntoConstraints = NO;
+
+    [topBar addSubview:appBadge];
+    [topBar addSubview:appTitle];
+    [topBar addSubview:gearBtn];
+    [topBar addSubview:updBtn];
+    [topBar addSubview:pwrBtn];
+    [NSLayoutConstraint activateConstraints:@[
+        [appBadge.leadingAnchor constraintEqualToAnchor:topBar.leadingAnchor],
+        [appBadge.centerYAnchor constraintEqualToAnchor:topBar.centerYAnchor],
+        [appTitle.leadingAnchor constraintEqualToAnchor:appBadge.trailingAnchor constant:7],
+        [appTitle.centerYAnchor constraintEqualToAnchor:topBar.centerYAnchor],
+        [pwrBtn.trailingAnchor constraintEqualToAnchor:topBar.trailingAnchor],
+        [pwrBtn.centerYAnchor constraintEqualToAnchor:topBar.centerYAnchor],
+        [updBtn.trailingAnchor constraintEqualToAnchor:pwrBtn.leadingAnchor constant:-10],
+        [updBtn.centerYAnchor constraintEqualToAnchor:topBar.centerYAnchor],
+        [gearBtn.trailingAnchor constraintEqualToAnchor:updBtn.leadingAnchor constant:-10],
+        [gearBtn.centerYAnchor constraintEqualToAnchor:topBar.centerYAnchor]
+    ]];
+    [_rootStack addArrangedSubview:topBar];
+
     // 1. CPU
     if ([[NSUserDefaults standardUserDefaults] boolForKey:PulselinePanelShowCPUKey]) {
         CPUReading *cpu = snapshot.cpu;
@@ -329,7 +422,8 @@
             [det addObject:[self makeKVRow:L(@"Uptime") value:[PulselinePrefs formatDuration:cpu.uptimeSeconds]]];
         }
         [_rootStack addArrangedSubview:[self makeSectionCard:@"cpu"
-                                                       title:L(@"CPU")
+                                                        symbol:@"cpu"
+                                                         title:L(@"CPU")
                                                        value:val
                                                   valueColor:vCol
                                                      history:(snapshot.cpuHistory ?: @[])
@@ -354,7 +448,8 @@
             [det addObject:[self makeKVRow:L(@"GPU Memory") value:[PulselinePrefs formatBytes:gpu.inUseMemoryBytes]]];
         }
         [_rootStack addArrangedSubview:[self makeSectionCard:@"gpu"
-                                                       title:L(@"GPU")
+                                                        symbol:@"square.grid.2x2"
+                                                         title:L(@"GPU")
                                                        value:val
                                                   valueColor:vCol
                                                      history:(snapshot.gpuHistory ?: @[])
@@ -387,7 +482,8 @@
                                             [PulselinePrefs formatBytes:mem.swapUsedBytes]]]];
         }
         [_rootStack addArrangedSubview:[self makeSectionCard:@"ram"
-                                                       title:L(@"RAM")
+                                                        symbol:@"memorychip"
+                                                         title:L(@"RAM")
                                                        value:val
                                                   valueColor:vCol
                                                      history:(snapshot.ramHistory ?: @[])
@@ -419,7 +515,8 @@
                                             [PulselinePrefs formatBytes:net.sessionUpBytes]]]];
         }
         [_rootStack addArrangedSubview:[self makeSectionCard:@"network"
-                                                       title:L(@"Network")
+                                                        symbol:@"network"
+                                                         title:L(@"Network")
                                                        value:val
                                                   valueColor:[NSColor labelColor]
                                                      history:(snapshot.netDownHistory ?: @[])
@@ -449,7 +546,8 @@
             }
         }
         [_rootStack addArrangedSubview:[self makeSectionCard:@"disk"
-                                                       title:L(@"Disk")
+                                                        symbol:@"internaldrive"
+                                                         title:L(@"Disk")
                                                        value:val
                                                   valueColor:[NSColor labelColor]
                                                      history:@[]
@@ -487,7 +585,8 @@
             [det addObject:[self makeKVRow:L(@"Adapter") value:[NSString stringWithFormat:@"%ld W", (long)bat.adapterWatts]]];
         }
         [_rootStack addArrangedSubview:[self makeSectionCard:@"battery"
-                                                       title:L(@"Battery")
+                                                        symbol:(bat.isCharging ? @"battery.100percent.bolt" : @"battery.100percent")
+                                                         title:L(@"Battery")
                                                        value:val
                                                   valueColor:vCol
                                                      history:@[]
@@ -523,7 +622,8 @@
         [det addObject:amBtn];
 
         [_rootStack addArrangedSubview:[self makeSectionCard:@"topapps"
-                                                       title:L(@"Top Apps")
+                                                        symbol:@"flame"
+                                                         title:L(@"Top Apps")
                                                        value:L(@"⌥ Force Quit")
                                                   valueColor:[NSColor secondaryLabelColor]
                                                      history:@[]
@@ -532,27 +632,15 @@
                                                  detailViews:det]];
     }
 
-    // Footer: Fanline link + Actions
+    // Footer: Fanline link + Settings/Quit
     NSButton *fanlineBtn = [NSButton buttonWithTitle:L(@"Temperatures and fans → Fanline") target:self action:@selector(onOpenFanline:)];
     fanlineBtn.bezelStyle = NSBezelStyleInline;
     fanlineBtn.font = [NSFont systemFontOfSize:11.5 weight:NSFontWeightMedium];
     [_rootStack addArrangedSubview:fanlineBtn];
 
-    NSButton *settingsBtn = [NSButton buttonWithTitle:L(@"Settings…") target:self action:@selector(onSettingsClicked:)];
-    settingsBtn.bezelStyle = NSBezelStyleRounded;
-    NSButton *updateBtn = [NSButton buttonWithTitle:L(@"Check for Updates…") target:self action:@selector(onUpdatesClicked:)];
-    updateBtn.bezelStyle = NSBezelStyleRounded;
-    NSButton *quitBtn = [NSButton buttonWithTitle:L(@"Quit") target:self action:@selector(onQuitClicked:)];
-    quitBtn.bezelStyle = NSBezelStyleRounded;
-
-    NSStackView *footer = [NSStackView stackViewWithViews:@[settingsBtn, updateBtn, quitBtn]];
-    footer.orientation = NSUserInterfaceLayoutOrientationHorizontal;
-    footer.spacing = 6.0;
-    [_rootStack addArrangedSubview:footer];
-
     [_rootStack layoutSubtreeIfNeeded];
     CGFloat contentH = _rootStack.fittingSize.height;
-    self.preferredContentSize = NSMakeSize(340, MIN(MAX(contentH, 160.0), 560.0));
+    self.preferredContentSize = NSMakeSize(340, MIN(MAX(contentH, 160.0), 580.0));
 }
 
 @end
@@ -618,6 +706,38 @@
     if (pct >= [PulselinePrefs redThresholdPercent]) return [NSColor systemRedColor];
     if (pct >= [PulselinePrefs orangeThresholdPercent]) return [NSColor systemOrangeColor];
     return nil;
+}
+
+- (void)appendSymbol:(NSString *)symbolName
+                text:(NSString *)text
+  toAttributedString:(NSMutableAttributedString *)attr
+                font:(NSFont *)font
+               color:(NSColor *)color {
+    if (attr.length > 0) {
+        [attr appendAttributedString:[[NSAttributedString alloc] initWithString:@"  " attributes:@{
+            NSFontAttributeName: font,
+            NSForegroundColorAttributeName: color
+        }]];
+    }
+    NSImage *sym = [NSImage imageWithSystemSymbolName:symbolName accessibilityDescription:nil];
+    if (sym) {
+        NSImageSymbolConfiguration *cfg = [NSImageSymbolConfiguration configurationWithPointSize:11.0 weight:NSFontWeightMedium];
+        sym = [sym imageWithSymbolConfiguration:cfg];
+        [sym setTemplate:YES];
+        NSTextAttachment *att = [[NSTextAttachment alloc] init];
+        att.image = sym;
+        NSSize sz = sym.size;
+        att.bounds = NSMakeRect(0, -1.5, sz.width, sz.height);
+        [attr appendAttributedString:[NSAttributedString attributedStringWithAttachment:att]];
+        [attr appendAttributedString:[[NSAttributedString alloc] initWithString:@" " attributes:@{
+            NSFontAttributeName: font,
+            NSForegroundColorAttributeName: color
+        }]];
+    }
+    [attr appendAttributedString:[[NSAttributedString alloc] initWithString:text attributes:@{
+        NSFontAttributeName: font,
+        NSForegroundColorAttributeName: color
+    }]];
 }
 
 - (void)updateStatusButtonWithSnapshot:(nullable MetricsSnapshot *)snapshot {
@@ -745,45 +865,68 @@
         return;
     }
 
-    // CompactText
-    NSMutableArray<NSString *> *parts = [NSMutableArray array];
+    // CompactText with crisp SF Symbols
+    NSMutableArray<NSString *> *sigParts = [NSMutableArray array];
     NSColor *alertCol = nil;
     if (showCPU && snapshot.cpu) {
-        [parts addObject:[NSString stringWithFormat:@"CPU %.0f%%", snapshot.cpu.totalPercent]];
+        [sigParts addObject:[NSString stringWithFormat:@"C%.0f", snapshot.cpu.totalPercent]];
         alertCol = [self colorForPercent:snapshot.cpu.totalPercent];
     }
     if (showGPU && snapshot.gpu) {
-        [parts addObject:[NSString stringWithFormat:@"GPU %.0f%%", snapshot.gpu.utilizationPercent]];
+        [sigParts addObject:[NSString stringWithFormat:@"G%.0f", snapshot.gpu.utilizationPercent]];
         NSColor *gc = [self colorForPercent:snapshot.gpu.utilizationPercent];
         if (gc == [NSColor systemRedColor] || (!alertCol && gc)) alertCol = gc;
     }
     if (showRAM && snapshot.memory) {
-        [parts addObject:[NSString stringWithFormat:@"RAM %.0f%%", snapshot.memory.usedPercent]];
+        [sigParts addObject:[NSString stringWithFormat:@"R%.0f", snapshot.memory.usedPercent]];
         NSColor *rc = [self colorForPercent:snapshot.memory.usedPercent];
         if (rc == [NSColor systemRedColor] || (!alertCol && rc)) alertCol = rc;
     }
     if (showDisk && snapshot.disk) {
-        [parts addObject:[NSString stringWithFormat:@"Disk %.0f%%", snapshot.disk.rootUsedPercent]];
+        [sigParts addObject:[NSString stringWithFormat:@"D%.0f", snapshot.disk.rootUsedPercent]];
     }
     if (showBatt && snapshot.battery) {
-        [parts addObject:[NSString stringWithFormat:@"Bat %.0f%%", snapshot.battery.chargePercent]];
+        [sigParts addObject:[NSString stringWithFormat:@"B%.0f", snapshot.battery.chargePercent]];
     }
+    NSString *netDownStr = nil;
+    NSString *netUpStr = nil;
     if (showNet && snapshot.network) {
-        [parts addObject:[NSString stringWithFormat:@"↓%@ ↑%@",
-                          [PulselinePrefs formatRateFixedWidth:snapshot.network.downBytesPerSec],
-                          [PulselinePrefs formatRateFixedWidth:snapshot.network.upBytesPerSec]]];
+        netDownStr = [PulselinePrefs formatRateFixedWidth:snapshot.network.downBytesPerSec];
+        netUpStr = [PulselinePrefs formatRateFixedWidth:snapshot.network.upBytesPerSec];
+        [sigParts addObject:[NSString stringWithFormat:@"N%@|%@", netDownStr, netUpStr]];
     }
-    NSString *text = [parts componentsJoinedByString:@"  "];
-    NSString *sig = [NSString stringWithFormat:@"1L:%@|%d", text, alertCol != nil];
+    NSString *sig = [NSString stringWithFormat:@"1L:%@|%d", [sigParts componentsJoinedByString:@"|"], alertCol != nil];
     if ([_lastRenderSignature isEqualToString:sig]) return;
     _lastRenderSignature = sig;
 
+    NSFont *font = [NSFont monospacedDigitSystemFontOfSize:12.0 weight:NSFontWeightMedium];
+    NSColor *fg = alertCol ?: [NSColor labelColor];
+    NSMutableAttributedString *attr = [[NSMutableAttributedString alloc] init];
+
+    if (showCPU && snapshot.cpu) {
+        [self appendSymbol:@"cpu" text:[NSString stringWithFormat:@"%.0f%%", snapshot.cpu.totalPercent] toAttributedString:attr font:font color:fg];
+    }
+    if (showGPU && snapshot.gpu) {
+        [self appendSymbol:@"square.grid.2x2" text:[NSString stringWithFormat:@"%.0f%%", snapshot.gpu.utilizationPercent] toAttributedString:attr font:font color:fg];
+    }
+    if (showRAM && snapshot.memory) {
+        [self appendSymbol:@"memorychip" text:[NSString stringWithFormat:@"%.0f%%", snapshot.memory.usedPercent] toAttributedString:attr font:font color:fg];
+    }
+    if (showDisk && snapshot.disk) {
+        [self appendSymbol:@"internaldrive" text:[NSString stringWithFormat:@"%.0f%%", snapshot.disk.rootUsedPercent] toAttributedString:attr font:font color:fg];
+    }
+    if (showBatt && snapshot.battery) {
+        NSString *bSym = snapshot.battery.isCharging ? @"battery.100percent.bolt" : @"battery.100percent";
+        [self appendSymbol:bSym text:[NSString stringWithFormat:@"%.0f%%", snapshot.battery.chargePercent] toAttributedString:attr font:font color:fg];
+    }
+    if (showNet && snapshot.network) {
+        [self appendSymbol:@"arrow.down" text:netDownStr toAttributedString:attr font:font color:fg];
+        [self appendSymbol:@"arrow.up" text:netUpStr toAttributedString:attr font:font color:fg];
+    }
+
     btn.image = nil;
     btn.imagePosition = NSNoImage;
-    btn.attributedTitle = [[NSAttributedString alloc] initWithString:text attributes:@{
-        NSFontAttributeName: [NSFont monospacedDigitSystemFontOfSize:12.0 weight:NSFontWeightMedium],
-        NSForegroundColorAttributeName: (alertCol ?: [NSColor labelColor])
-    }];
+    btn.attributedTitle = attr;
 }
 
 - (void)popoverWillShow:(NSNotification *)notification {
