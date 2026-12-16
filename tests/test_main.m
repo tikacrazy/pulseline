@@ -1,7 +1,9 @@
 #import <Foundation/Foundation.h>
 #import "CPUMetrics.h"
 #import "MemoryMetrics.h"
+#import "NetworkMetrics.h"
 #import "RingBuffer.h"
+#import "Prefs.h"
 #include <math.h>
 #include <string.h>
 
@@ -59,6 +61,46 @@ static void testRingBuffer(void) {
     CHECK_NEAR(vals.lastObject.doubleValue, 75.0, 0.001, "ring buffer keeps newest (last is 75)");
 }
 
+static void testNetwork(void) {
+    // Normal delta: 2 MB down, 500 KB up over 2s
+    PulselineNetworkDelta d = PulselineComputeNetworkDelta(1000, 500, 1000 + 2097152, 500 + 512000, 2.0);
+    CHECK(d.deltaDownBytes == 2097152, "net deltaDown");
+    CHECK(d.deltaUpBytes == 512000, "net deltaUp");
+    CHECK_NEAR(d.downBytesPerSec, 1048576.0, 1.0, "net down/s = 1 MB/s");
+    CHECK_NEAR(d.upBytesPerSec, 256000.0, 1.0, "net up/s = 250 KB/s");
+
+    // Counter reset / wraparound guard: cur < prev -> 0
+    PulselineNetworkDelta r = PulselineComputeNetworkDelta(50000, 50000, 100, 200, 2.0);
+    CHECK(r.deltaDownBytes == 0 && r.deltaUpBytes == 0 && r.downBytesPerSec == 0.0 && r.upBytesPerSec == 0.0,
+          "net counter reset guard");
+
+    // Interface filtering
+    CHECK(!PulselineShouldIncludeNetworkInterface("lo0"), "exclude lo0");
+    CHECK(!PulselineShouldIncludeNetworkInterface("utun3"), "exclude utun3");
+    CHECK(!PulselineShouldIncludeNetworkInterface("awdl0"), "exclude awdl0");
+    CHECK(!PulselineShouldIncludeNetworkInterface("llw0"), "exclude llw0");
+    CHECK(!PulselineShouldIncludeNetworkInterface("bridge0"), "exclude bridge0");
+    CHECK(PulselineShouldIncludeNetworkInterface("en0"), "include en0");
+
+    // Rate formatting in Bytes/s and bits/s
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    BOOL prevBits = [ud boolForKey:PulselineNetworkUseBitsKey];
+    [ud setBool:NO forKey:PulselineNetworkUseBitsKey];
+    NSString *sep = [NSLocale currentLocale].decimalSeparator ?: @".";
+    NSString *expKB = [NSString stringWithFormat:@"2%@0 KB/s", sep];
+    NSString *expMB = [NSString stringWithFormat:@"2%@5 MB/s", sep];
+    NSString *expGB = [NSString stringWithFormat:@"1%@5 GB/s", sep];
+    NSString *expMb = [NSString stringWithFormat:@"1%@0 Mb/s", sep];
+    CHECK([[PulselinePrefs formatRateBytesPerSec:500] isEqualToString:@"500 B/s"], "fmt B/s");
+    CHECK([[PulselinePrefs formatRateBytesPerSec:2000] isEqualToString:expKB], "fmt KB/s");
+    CHECK([[PulselinePrefs formatRateBytesPerSec:2500000] isEqualToString:expMB], "fmt MB/s");
+    CHECK([[PulselinePrefs formatRateBytesPerSec:1500000000] isEqualToString:expGB], "fmt GB/s");
+
+    [ud setBool:YES forKey:PulselineNetworkUseBitsKey];
+    CHECK([[PulselinePrefs formatRateBytesPerSec:125000] isEqualToString:expMb], "fmt Mb/s");
+    [ud setBool:prevBits forKey:PulselineNetworkUseBitsKey];
+}
+
 static void testHardware(void) {
     CPUMetrics *cm = [[CPUMetrics alloc] init];
     [cm sample];
@@ -69,6 +111,12 @@ static void testHardware(void) {
     MemoryMetrics *mm = [[MemoryMetrics alloc] init];
     MemoryReading *mem = [mm sample];
     CHECK(mem != nil && mem.totalBytes > 0 && mem.usedBytes > 0, "Hardware Memory reading valid");
+
+    NetworkMetrics *nm = [[NetworkMetrics alloc] init];
+    [nm sample];
+    usleep(200000);
+    NetworkReading *net = [nm sample];
+    CHECK(net != nil && net.downBytesPerSec >= 0.0 && net.upBytesPerSec >= 0.0, "Hardware Network reading valid");
 }
 
 int main(int argc, const char *argv[]) {
@@ -77,6 +125,7 @@ int main(int argc, const char *argv[]) {
         testCPU();
         testMemory();
         testRingBuffer();
+        testNetwork();
         if (!unitOnly) {
             testHardware();
         }

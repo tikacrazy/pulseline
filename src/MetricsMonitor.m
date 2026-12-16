@@ -14,8 +14,11 @@ NSString * const PulselineMetricsDidUpdateNotification = @"PulselineMetricsDidUp
     BOOL _isSampling;
     CPUMetrics *_cpuMetrics;
     MemoryMetrics *_memoryMetrics;
+    NetworkMetrics *_networkMetrics;
     PulselineRingBuffer *_cpuHistory;
     PulselineRingBuffer *_ramHistory;
+    PulselineRingBuffer *_netDownHistory;
+    PulselineRingBuffer *_netUpHistory;
 }
 
 + (instancetype)sharedMonitor {
@@ -33,8 +36,11 @@ NSString * const PulselineMetricsDidUpdateNotification = @"PulselineMetricsDidUp
         _workQueue = dispatch_queue_create("io.github.tikacrazy.pulseline.metrics", DISPATCH_QUEUE_SERIAL);
         _cpuMetrics = [[CPUMetrics alloc] init];
         _memoryMetrics = [[MemoryMetrics alloc] init];
+        _networkMetrics = [[NetworkMetrics alloc] init];
         _cpuHistory = [[PulselineRingBuffer alloc] initWithCapacity:60];
         _ramHistory = [[PulselineRingBuffer alloc] initWithCapacity:60];
+        _netDownHistory = [[PulselineRingBuffer alloc] initWithCapacity:60];
+        _netUpHistory = [[PulselineRingBuffer alloc] initWithCapacity:60];
 
         [[NSNotificationCenter defaultCenter] addObserver:self
                                                  selector:@selector(onPrefsChanged:)
@@ -96,28 +102,37 @@ NSString * const PulselineMetricsDidUpdateNotification = @"PulselineMetricsDidUp
     BOOL full = _fullScanEnabled;
     BOOL needCPU = full || [PulselinePrefs showCPUInMenu];
     BOOL needRAM = full || [PulselinePrefs showRAMInMenu];
+    BOOL needNet = full || [PulselinePrefs showNetworkInMenu];
 
     __weak typeof(self) weakSelf = self;
     dispatch_async(_workQueue, ^{
-        [weakSelf sampleOnWorkQueueCPU:needCPU ram:needRAM];
+        [weakSelf sampleOnWorkQueueCPU:needCPU ram:needRAM net:needNet];
     });
 }
 
-- (void)sampleOnWorkQueueCPU:(BOOL)needCPU ram:(BOOL)needRAM {
+- (void)sampleOnWorkQueueCPU:(BOOL)needCPU ram:(BOOL)needRAM net:(BOOL)needNet {
     if (_isSampling) return;
     _isSampling = YES;
 
     CPUReading *cpu = needCPU ? [_cpuMetrics sample] : nil;
     MemoryReading *mem = needRAM ? [_memoryMetrics sample] : nil;
+    NetworkReading *net = needNet ? [_networkMetrics sample] : nil;
 
     if (cpu) [_cpuHistory appendValue:cpu.totalPercent];
     if (mem) [_ramHistory appendValue:mem.usedPercent];
+    if (net) {
+        [_netDownHistory appendValue:net.downBytesPerSec];
+        [_netUpHistory appendValue:net.upBytesPerSec];
+    }
 
     MetricsSnapshot *snap = [[MetricsSnapshot alloc] init];
     snap.cpu = cpu;
     snap.memory = mem;
+    snap.network = net;
     snap.cpuHistory = _cpuHistory.values;
     snap.ramHistory = _ramHistory.values;
+    snap.netDownHistory = _netDownHistory.values;
+    snap.netUpHistory = _netUpHistory.values;
 
     _isSampling = NO;
 

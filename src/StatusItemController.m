@@ -107,6 +107,7 @@
                       value:(NSString *)valText
                  valueColor:(nullable NSColor *)valColor
                     history:(NSArray<NSNumber *> *)history
+                   maxValue:(double)maxVal
                   lineColor:(NSColor *)lineColor
                 detailViews:(NSArray<NSView *> *)details {
     BOOL collapsed = [_collapsedSections containsObject:secId];
@@ -153,7 +154,7 @@
         [spark.widthAnchor constraintEqualToConstant:296].active = YES;
         [spark.heightAnchor constraintEqualToConstant:36].active = YES;
         spark.lineColor = lineColor;
-        spark.maxValue = 100.0;
+        spark.maxValue = maxVal;
         spark.values = history;
         [items addObject:spark];
 
@@ -236,6 +237,7 @@
                                                        value:val
                                                   valueColor:vCol
                                                      history:(snapshot.cpuHistory ?: @[])
+                                                    maxValue:100.0
                                                    lineColor:rose
                                                  detailViews:det]];
     }
@@ -268,7 +270,40 @@
                                                        value:val
                                                   valueColor:vCol
                                                      history:(snapshot.ramHistory ?: @[])
+                                                    maxValue:100.0
                                                    lineColor:[NSColor systemBlueColor]
+                                                 detailViews:det]];
+    }
+
+    // 3. Network
+    if ([[NSUserDefaults standardUserDefaults] boolForKey:PulselinePanelShowNetworkKey]) {
+        NetworkReading *net = snapshot.network;
+        NSString *val = net ? [NSString stringWithFormat:@"↓%@  ↑%@",
+                               [PulselinePrefs formatRateBytesPerSec:net.downBytesPerSec],
+                               [PulselinePrefs formatRateBytesPerSec:net.upBytesPerSec]] : @"--";
+        NSMutableArray<NSView *> *det = [NSMutableArray array];
+        if (net) {
+            if (net.primaryInterface.length > 0) {
+                NSString *ifaceLabel = net.interfaceDisplayName.length > 0
+                    ? [NSString stringWithFormat:@"%@ (%@)", net.interfaceDisplayName, net.primaryInterface]
+                    : net.primaryInterface;
+                [det addObject:[self makeKVRow:L(@"Interface") value:ifaceLabel]];
+            }
+            if (net.localIPv4.length > 0) {
+                [det addObject:[self makeKVRow:L(@"Local IP") value:net.localIPv4]];
+            }
+            [det addObject:[self makeKVRow:L(@"Session (Down / Up)")
+                                     value:[NSString stringWithFormat:@"%@ / %@",
+                                            [PulselinePrefs formatBytes:net.sessionDownBytes],
+                                            [PulselinePrefs formatBytes:net.sessionUpBytes]]]];
+        }
+        [_rootStack addArrangedSubview:[self makeSectionCard:@"network"
+                                                       title:L(@"Network")
+                                                       value:val
+                                                  valueColor:[NSColor labelColor]
+                                                     history:(snapshot.netDownHistory ?: @[])
+                                                    maxValue:0.0
+                                                   lineColor:[NSColor systemGreenColor]
                                                  detailViews:det]];
     }
 
@@ -366,9 +401,10 @@
 
     BOOL showCPU = [PulselinePrefs showCPUInMenu];
     BOOL showRAM = [PulselinePrefs showRAMInMenu];
+    BOOL showNet = [PulselinePrefs showNetworkInMenu];
     PulselineMenuDisplayStyle style = [PulselinePrefs menuDisplayStyle];
 
-    if (!snapshot || (!showCPU && !showRAM)) {
+    if (!snapshot || (!showCPU && !showRAM && !showNet)) {
         if (![_lastRenderSignature isEqualToString:@"ICON"]) {
             _lastRenderSignature = @"ICON";
             NSImage *img = [NSImage imageWithSystemSymbolName:@"waveform.path.ecg" accessibilityDescription:@"Pulseline"];
@@ -383,7 +419,8 @@
     if (style == PulselineMenuDisplayStyleMiniChart) {
         NSInteger cpuRounded = snapshot.cpu ? llround(snapshot.cpu.totalPercent) : -1;
         NSInteger ramRounded = snapshot.memory ? llround(snapshot.memory.usedPercent) : -1;
-        NSString *sig = [NSString stringWithFormat:@"CHART:%d:%ld:%d:%ld", showCPU, (long)cpuRounded, showRAM, (long)ramRounded];
+        NSInteger netRounded = snapshot.network ? llround(snapshot.network.downBytesPerSec / 1024.0) : -1;
+        NSString *sig = [NSString stringWithFormat:@"CHART:%d:%ld:%d:%ld:%d:%ld", showCPU, (long)cpuRounded, showRAM, (long)ramRounded, showNet, (long)netRounded];
         if ([_lastRenderSignature isEqualToString:sig]) return;
         _lastRenderSignature = sig;
 
@@ -398,6 +435,9 @@
             NSColor *c = [self colorForPercent:snapshot.memory.usedPercent];
             if (c) anyAlert = YES;
             [charts addObject:PulselineMakeMiniChartImage(snapshot.ramHistory ?: @[], 100.0, NSMakeSize(28, 18), c)];
+        }
+        if (showNet && snapshot.network) {
+            [charts addObject:PulselineMakeMiniChartImage(snapshot.netDownHistory ?: @[], 0.0, NSMakeSize(28, 18), nil)];
         }
         CGFloat totalW = charts.count * 28.0 + (charts.count > 1 ? (charts.count - 1) * 4.0 : 0.0);
         NSImage *combined = [NSImage imageWithSize:NSMakeSize(MAX(28, totalW), 18) flipped:NO drawingHandler:^BOOL(NSRect dstRect) {
@@ -429,6 +469,10 @@
             [botParts addObject:[NSString stringWithFormat:@"%2.0f%%", snapshot.memory.usedPercent]];
             NSColor *rc = [self colorForPercent:snapshot.memory.usedPercent];
             if (rc == [NSColor systemRedColor] || (!alertCol && rc)) alertCol = rc;
+        }
+        if (showNet && snapshot.network) {
+            [topParts addObject:[NSString stringWithFormat:@"↓%@", [PulselinePrefs formatRateFixedWidth:snapshot.network.downBytesPerSec]]];
+            [botParts addObject:[NSString stringWithFormat:@"↑%@", [PulselinePrefs formatRateFixedWidth:snapshot.network.upBytesPerSec]]];
         }
         NSString *line1 = [topParts componentsJoinedByString:@"  "];
         NSString *line2 = [botParts componentsJoinedByString:@"  "];
@@ -464,6 +508,11 @@
         [parts addObject:[NSString stringWithFormat:@"RAM %.0f%%", snapshot.memory.usedPercent]];
         NSColor *rc = [self colorForPercent:snapshot.memory.usedPercent];
         if (rc == [NSColor systemRedColor] || (!alertCol && rc)) alertCol = rc;
+    }
+    if (showNet && snapshot.network) {
+        [parts addObject:[NSString stringWithFormat:@"↓%@ ↑%@",
+                          [PulselinePrefs formatRateFixedWidth:snapshot.network.downBytesPerSec],
+                          [PulselinePrefs formatRateFixedWidth:snapshot.network.upBytesPerSec]]];
     }
     NSString *text = [parts componentsJoinedByString:@"  "];
     NSString *sig = [NSString stringWithFormat:@"1L:%@|%d", text, alertCol != nil];

@@ -1,6 +1,7 @@
 #import <Foundation/Foundation.h>
 #import "CPUMetrics.h"
 #import "MemoryMetrics.h"
+#import "NetworkMetrics.h"
 #include <unistd.h>
 
 static NSString *FmtGB(uint64_t bytes) {
@@ -11,13 +12,16 @@ int main(int argc, const char *argv[]) {
     @autoreleasepool {
         CPUMetrics *cpuMetrics = [[CPUMetrics alloc] init];
         MemoryMetrics *memMetrics = [[MemoryMetrics alloc] init];
+        NetworkMetrics *netMetrics = [[NetworkMetrics alloc] init];
 
         // First sample establishes baseline for delta metrics
         [cpuMetrics sample];
+        [netMetrics sample];
         sleep(2);
 
         CPUReading *cpu = [cpuMetrics sample];
         MemoryReading *mem = [memMetrics sample];
+        NetworkReading *net = [netMetrics sample];
 
         printf("=== CPU ===\n");
         if (cpu) {
@@ -51,6 +55,20 @@ int main(int argc, const char *argv[]) {
             printf("  Swap:       %s / %s\n",
                    FmtGB(mem.swapUsedBytes).UTF8String,
                    FmtGB(mem.swapTotalBytes).UTF8String);
+        } else {
+            printf("  N/A\n");
+        }
+
+        printf("\n=== NETWORK ===\n");
+        if (net) {
+            printf("  Speed:      ↓ %.1f KB/s  ↑ %.1f KB/s\n",
+                   net.downBytesPerSec / 1024.0, net.upBytesPerSec / 1024.0);
+            printf("  Interface:  %s (%s)  IP=%s\n",
+                   net.interfaceDisplayName ? net.interfaceDisplayName.UTF8String : "N/A",
+                   net.primaryInterface ? net.primaryInterface.UTF8String : "N/A",
+                   net.localIPv4 ? net.localIPv4.UTF8String : "N/A");
+            printf("  Session:    ↓ %llu B  ↑ %llu B\n",
+                   net.sessionDownBytes, net.sessionUpBytes);
         } else {
             printf("  N/A\n");
         }
