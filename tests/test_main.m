@@ -4,6 +4,7 @@
 #import "NetworkMetrics.h"
 #import "DiskMetrics.h"
 #import "GPUMetrics.h"
+#import "BatteryMetrics.h"
 #import "RingBuffer.h"
 #import "Prefs.h"
 #include <math.h>
@@ -121,6 +122,71 @@ static void testDiskAndGPU(void) {
     CHECK(!PulselineParseGPUPerformanceStats(@{}, &util, &mem), "GPU empty dict returns NO");
 }
 
+static void testBattery(void) {
+    // Desktop Mac (no battery)
+    BatteryReading *none = PulselineParseBatteryDictionaries(nil, nil, nil);
+    CHECK(!none.hasBattery, "no battery -> hasBattery NO");
+
+    // MacBook Air sample (on battery, discharging -11.4W, 82%, 94% health, 47 cycles)
+    NSDictionary *mbaPS = @{
+        @"Type": @"InternalBattery",
+        @"Is Present": @YES,
+        @"Current Capacity": @82,
+        @"Max Capacity": @100,
+        @"Power Source State": @"Battery Power",
+        @"Is Charging": @NO,
+        @"Time to Empty": @420
+    };
+    NSDictionary *mbaSmart = @{
+        @"CycleCount": @47,
+        @"DesignCapacity": @4382,
+        @"AppleRawMaxCapacity": @4119,
+        @"Voltage": @11400,
+        @"Amperage": @(-1000)
+    };
+    BatteryReading *mba = PulselineParseBatteryDictionaries(mbaPS, mbaSmart, nil);
+    CHECK(mba.hasBattery, "MBA hasBattery");
+    CHECK_NEAR(mba.chargePercent, 82.0, 0.01, "MBA 82%");
+    CHECK(!mba.isCharging && !mba.isPluggedIn, "MBA discharging");
+    CHECK(mba.timeRemainingMinutes == 420, "MBA 420m");
+    CHECK(mba.cycleCount == 47, "MBA 47 cycles");
+    CHECK_NEAR(mba.healthPercent, 94.0, 0.1, "MBA 94% health");
+    CHECK_NEAR(mba.powerWatts, -11.4, 0.05, "MBA -11.4W");
+    CHECK(mba.adapterWatts == -1, "MBA no adapter");
+
+    // MacBook Pro sample (charging with 96W adapter, +45.0W, NominalChargeCapacity fallback)
+    NSDictionary *mbpPS = @{
+        @"Type": @"InternalBattery",
+        @"Is Present": @YES,
+        @"Current Capacity": @65,
+        @"Max Capacity": @100,
+        @"Power Source State": @"AC Power",
+        @"Is Charging": @YES,
+        @"Time to Full Charge": @35
+    };
+    NSDictionary *mbpSmart = @{
+        @"CycleCount": @120,
+        @"DesignCapacity": @8693,
+        @"NominalChargeCapacity": @7998,
+        @"Voltage": @12500,
+        @"Amperage": @3600
+    };
+    NSDictionary *mbpAdapter = @{ @"Watts": @96 };
+    BatteryReading *mbp = PulselineParseBatteryDictionaries(mbpPS, mbpSmart, mbpAdapter);
+    CHECK(mbp.hasBattery && mbp.isCharging && mbp.isPluggedIn, "MBP charging");
+    CHECK_NEAR(mbp.chargePercent, 65.0, 0.01, "MBP 65%");
+    CHECK(mbp.timeRemainingMinutes == 35, "MBP 35m");
+    CHECK(mbp.cycleCount == 120, "MBP 120 cycles");
+    CHECK_NEAR(mbp.healthPercent, 92.0, 0.1, "MBP 92% health");
+    CHECK_NEAR(mbp.powerWatts, 45.0, 0.05, "MBP +45.0W");
+    CHECK(mbp.adapterWatts == 96, "MBP 96W adapter");
+
+    // Missing keys must not crash and must return sentinel values
+    BatteryReading *partial = PulselineParseBatteryDictionaries(mbaPS, @{}, nil);
+    CHECK(partial.hasBattery && partial.cycleCount == -1 && partial.healthPercent < 0 && isnan(partial.powerWatts),
+          "Missing smartBattery keys handled safely");
+}
+
 static void testHardware(void) {
     CPUMetrics *cm = [[CPUMetrics alloc] init];
     [cm sample];
@@ -151,6 +217,7 @@ int main(int argc, const char *argv[]) {
         testRingBuffer();
         testNetwork();
         testDiskAndGPU();
+        testBattery();
         if (!unitOnly) {
             testHardware();
         }

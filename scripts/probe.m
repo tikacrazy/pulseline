@@ -4,6 +4,7 @@
 #import "NetworkMetrics.h"
 #import "DiskMetrics.h"
 #import "GPUMetrics.h"
+#import "BatteryMetrics.h"
 #include <unistd.h>
 
 static NSString *FmtGB(uint64_t bytes) {
@@ -17,6 +18,7 @@ int main(int argc, const char *argv[]) {
         NetworkMetrics *netMetrics = [[NetworkMetrics alloc] init];
         DiskMetrics *diskMetrics = [[DiskMetrics alloc] init];
         GPUMetrics *gpuMetrics = [[GPUMetrics alloc] init];
+        BatteryMetrics *batMetrics = [[BatteryMetrics alloc] init];
 
         // First sample establishes baseline for delta metrics
         [cpuMetrics sample];
@@ -29,6 +31,7 @@ int main(int argc, const char *argv[]) {
         NetworkReading *net = [netMetrics sample];
         DiskReading *disk = [diskMetrics sample];
         GPUReading *gpu = [gpuMetrics sample];
+        BatteryReading *bat = [batMetrics sample];
 
         printf("=== CPU ===\n");
         if (cpu) {
@@ -101,6 +104,16 @@ int main(int argc, const char *argv[]) {
                    gpu.utilizationPercent, FmtGB(gpu.inUseMemoryBytes).UTF8String);
         } else {
             printf("  Unavailable (hidden in UI)\n");
+        }
+
+        printf("\n=== BATTERY ===\n");
+        if (bat && bat.hasBattery) {
+            printf("  Charge:     %.0f%% (%s)\n",
+                   bat.chargePercent, bat.isCharging ? "Charging" : (bat.isPluggedIn ? "Plugged in" : "On battery"));
+            printf("  Health:     %.1f%%  Cycles=%ld  Power=%+.1f W  Adapter=%ld W\n",
+                   bat.healthPercent, (long)bat.cycleCount, bat.powerWatts, (long)bat.adapterWatts);
+        } else {
+            printf("  No battery (desktop Mac — hidden in UI)\n");
         }
     }
     return 0;

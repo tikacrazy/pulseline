@@ -17,6 +17,7 @@ NSString * const PulselineMetricsDidUpdateNotification = @"PulselineMetricsDidUp
     NetworkMetrics *_networkMetrics;
     DiskMetrics *_diskMetrics;
     GPUMetrics *_gpuMetrics;
+    BatteryMetrics *_batteryMetrics;
     PulselineRingBuffer *_cpuHistory;
     PulselineRingBuffer *_ramHistory;
     PulselineRingBuffer *_gpuHistory;
@@ -42,6 +43,7 @@ NSString * const PulselineMetricsDidUpdateNotification = @"PulselineMetricsDidUp
         _networkMetrics = [[NetworkMetrics alloc] init];
         _diskMetrics = [[DiskMetrics alloc] init];
         _gpuMetrics = [[GPUMetrics alloc] init];
+        _batteryMetrics = [[BatteryMetrics alloc] init];
         _cpuHistory = [[PulselineRingBuffer alloc] initWithCapacity:60];
         _ramHistory = [[PulselineRingBuffer alloc] initWithCapacity:60];
         _gpuHistory = [[PulselineRingBuffer alloc] initWithCapacity:60];
@@ -111,14 +113,15 @@ NSString * const PulselineMetricsDidUpdateNotification = @"PulselineMetricsDidUp
     BOOL needNet = full || [PulselinePrefs showNetworkInMenu];
     BOOL needDisk = full || [PulselinePrefs showDiskInMenu];
     BOOL needGPU = full || [PulselinePrefs showGPUInMenu];
+    BOOL needBatt = full || [PulselinePrefs showBatteryInMenu];
 
     __weak typeof(self) weakSelf = self;
     dispatch_async(_workQueue, ^{
-        [weakSelf sampleOnWorkQueueCPU:needCPU ram:needRAM net:needNet disk:needDisk gpu:needGPU];
+        [weakSelf sampleOnWorkQueueCPU:needCPU ram:needRAM net:needNet disk:needDisk gpu:needGPU batt:needBatt];
     });
 }
 
-- (void)sampleOnWorkQueueCPU:(BOOL)needCPU ram:(BOOL)needRAM net:(BOOL)needNet disk:(BOOL)needDisk gpu:(BOOL)needGPU {
+- (void)sampleOnWorkQueueCPU:(BOOL)needCPU ram:(BOOL)needRAM net:(BOOL)needNet disk:(BOOL)needDisk gpu:(BOOL)needGPU batt:(BOOL)needBatt {
     if (_isSampling) return;
     _isSampling = YES;
 
@@ -127,6 +130,7 @@ NSString * const PulselineMetricsDidUpdateNotification = @"PulselineMetricsDidUp
     NetworkReading *net = needNet ? [_networkMetrics sample] : nil;
     DiskReading *disk = needDisk ? [_diskMetrics sample] : nil;
     GPUReading *gpu = needGPU ? [_gpuMetrics sample] : nil;
+    BatteryReading *batt = needBatt ? [_batteryMetrics sample] : nil;
 
     if (cpu) [_cpuHistory appendValue:cpu.totalPercent];
     if (mem) [_ramHistory appendValue:mem.usedPercent];
@@ -142,6 +146,7 @@ NSString * const PulselineMetricsDidUpdateNotification = @"PulselineMetricsDidUp
     snap.network = net;
     snap.disk = disk;
     snap.gpu = gpu;
+    snap.battery = batt;
     snap.cpuHistory = _cpuHistory.values;
     snap.ramHistory = _ramHistory.values;
     snap.gpuHistory = _gpuHistory.values;

@@ -362,6 +362,44 @@
                                                  detailViews:det]];
     }
 
+    // 5. Battery (only when machine has a battery)
+    if ([[NSUserDefaults standardUserDefaults] boolForKey:PulselinePanelShowBatteryKey] && snapshot.battery && snapshot.battery.hasBattery) {
+        BatteryReading *bat = snapshot.battery;
+        NSString *stateStr = bat.isCharging ? L(@"Charging") : (bat.isPluggedIn ? L(@"Plugged in") : L(@"On battery"));
+        NSString *val = [NSString stringWithFormat:@"%.0f%% · %@", bat.chargePercent, stateStr];
+        NSColor *vCol = (!bat.isPluggedIn && bat.chargePercent <= 15.0) ? [NSColor systemRedColor] : [NSColor labelColor];
+
+        NSMutableArray<NSView *> *det = [NSMutableArray array];
+        if (bat.timeRemainingMinutes >= 0) {
+            NSInteger hrs = bat.timeRemainingMinutes / 60;
+            NSInteger mins = bat.timeRemainingMinutes % 60;
+            NSString *tStr = (hrs > 0)
+                ? [NSString stringWithFormat:@"%ldh %ldm", (long)hrs, (long)mins]
+                : [NSString stringWithFormat:@"%ldm", (long)mins];
+            [det addObject:[self makeKVRow:L(@"Time remaining") value:tStr]];
+        }
+        if (!isnan(bat.powerWatts)) {
+            [det addObject:[self makeKVRow:L(@"Power") value:[NSString stringWithFormat:@"%+.1f W", bat.powerWatts]]];
+        }
+        if (bat.healthPercent >= 0.0) {
+            [det addObject:[self makeKVRow:L(@"Health") value:[NSString stringWithFormat:@"%.0f%%", bat.healthPercent]]];
+        }
+        if (bat.cycleCount >= 0) {
+            [det addObject:[self makeKVRow:L(@"Cycle count") value:[NSString stringWithFormat:@"%ld", (long)bat.cycleCount]]];
+        }
+        if (bat.adapterWatts > 0) {
+            [det addObject:[self makeKVRow:L(@"Adapter") value:[NSString stringWithFormat:@"%ld W", (long)bat.adapterWatts]]];
+        }
+        [_rootStack addArrangedSubview:[self makeSectionCard:@"battery"
+                                                       title:L(@"Battery")
+                                                       value:val
+                                                  valueColor:vCol
+                                                     history:@[]
+                                                    maxValue:100.0
+                                                   lineColor:[NSColor systemGreenColor]
+                                                 detailViews:det]];
+    }
+
     // Footer: Fanline link + Actions
     NSButton *fanlineBtn = [NSButton buttonWithTitle:L(@"Temperatures and fans → Fanline") target:self action:@selector(onOpenFanline:)];
     fanlineBtn.bezelStyle = NSBezelStyleInline;
@@ -459,9 +497,10 @@
     BOOL showRAM = [PulselinePrefs showRAMInMenu];
     BOOL showNet = [PulselinePrefs showNetworkInMenu];
     BOOL showDisk = [PulselinePrefs showDiskInMenu];
+    BOOL showBatt = [PulselinePrefs showBatteryInMenu] && snapshot.battery && snapshot.battery.hasBattery;
     PulselineMenuDisplayStyle style = [PulselinePrefs menuDisplayStyle];
 
-    if (!snapshot || (!showCPU && !showGPU && !showRAM && !showNet && !showDisk)) {
+    if (!snapshot || (!showCPU && !showGPU && !showRAM && !showNet && !showDisk && !showBatt)) {
         if (![_lastRenderSignature isEqualToString:@"ICON"]) {
             _lastRenderSignature = @"ICON";
             NSImage *img = [NSImage imageWithSystemSymbolName:@"waveform.path.ecg" accessibilityDescription:@"Pulseline"];
@@ -543,6 +582,10 @@
             [topParts addObject:@"DSK"];
             [botParts addObject:[NSString stringWithFormat:@"%2.0f%%", snapshot.disk.rootUsedPercent]];
         }
+        if (showBatt && snapshot.battery) {
+            [topParts addObject:@"BAT"];
+            [botParts addObject:[NSString stringWithFormat:@"%2.0f%%", snapshot.battery.chargePercent]];
+        }
         if (showNet && snapshot.network) {
             [topParts addObject:[NSString stringWithFormat:@"↓%@", [PulselinePrefs formatRateFixedWidth:snapshot.network.downBytesPerSec]]];
             [botParts addObject:[NSString stringWithFormat:@"↑%@", [PulselinePrefs formatRateFixedWidth:snapshot.network.upBytesPerSec]]];
@@ -589,6 +632,9 @@
     }
     if (showDisk && snapshot.disk) {
         [parts addObject:[NSString stringWithFormat:@"Disk %.0f%%", snapshot.disk.rootUsedPercent]];
+    }
+    if (showBatt && snapshot.battery) {
+        [parts addObject:[NSString stringWithFormat:@"Bat %.0f%%", snapshot.battery.chargePercent]];
     }
     if (showNet && snapshot.network) {
         [parts addObject:[NSString stringWithFormat:@"↓%@ ↑%@",
