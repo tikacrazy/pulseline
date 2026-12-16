@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.0
+## [1.0.0]
 
 - Initial release of Pulseline.
 - Menu bar system monitor (CPU, GPU, RAM, Network, Disk, Battery) in a single compact status item with Compact Text, Two Lines, and Mini Chart styles.
