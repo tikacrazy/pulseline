@@ -242,6 +242,31 @@
                                                  detailViews:det]];
     }
 
+    // 1b. GPU (only when available)
+    if ([[NSUserDefaults standardUserDefaults] boolForKey:PulselinePanelShowGPUKey] && snapshot.gpu && snapshot.gpu.available) {
+        GPUReading *gpu = snapshot.gpu;
+        NSString *val = [NSString stringWithFormat:@"%.0f%%", gpu.utilizationPercent];
+        NSColor *vCol = [NSColor labelColor];
+        if (gpu.utilizationPercent >= [PulselinePrefs redThresholdPercent]) vCol = [NSColor systemRedColor];
+        else if (gpu.utilizationPercent >= [PulselinePrefs orangeThresholdPercent]) vCol = [NSColor systemOrangeColor];
+
+        NSMutableArray<NSView *> *det = [NSMutableArray array];
+        if (gpu.modelName.length > 0) {
+            [det addObject:[self makeKVRow:L(@"Model") value:gpu.modelName]];
+        }
+        if (gpu.inUseMemoryBytes > 0) {
+            [det addObject:[self makeKVRow:L(@"GPU Memory") value:[PulselinePrefs formatBytes:gpu.inUseMemoryBytes]]];
+        }
+        [_rootStack addArrangedSubview:[self makeSectionCard:@"gpu"
+                                                       title:L(@"GPU")
+                                                       value:val
+                                                  valueColor:vCol
+                                                     history:(snapshot.gpuHistory ?: @[])
+                                                    maxValue:100.0
+                                                   lineColor:[NSColor systemPurpleColor]
+                                                 detailViews:det]];
+    }
+
     // 2. RAM
     if ([[NSUserDefaults standardUserDefaults] boolForKey:PulselinePanelShowRAMKey]) {
         MemoryReading *mem = snapshot.memory;
@@ -304,6 +329,36 @@
                                                      history:(snapshot.netDownHistory ?: @[])
                                                     maxValue:0.0
                                                    lineColor:[NSColor systemGreenColor]
+                                                 detailViews:det]];
+    }
+
+    // 4. Disk
+    if ([[NSUserDefaults standardUserDefaults] boolForKey:PulselinePanelShowDiskKey]) {
+        DiskReading *disk = snapshot.disk;
+        NSString *val = disk && disk.rootTotalBytes > 0
+            ? [NSString stringWithFormat:@"%@ %@", [PulselinePrefs formatBytes:disk.rootFreeBytes], L(@"free")]
+            : @"--";
+        NSMutableArray<NSView *> *det = [NSMutableArray array];
+        if (disk) {
+            [det addObject:[self makeKVRow:L(@"Read / Write")
+                                     value:[NSString stringWithFormat:@"%@ / %@",
+                                            [PulselinePrefs formatRateBytesPerSec:disk.readBytesPerSec],
+                                            [PulselinePrefs formatRateBytesPerSec:disk.writeBytesPerSec]]]];
+            for (DiskVolumeInfo *vol in disk.volumes) {
+                [det addObject:[self makeKVRow:vol.name
+                                         value:[NSString stringWithFormat:@"%@ / %@ (%.0f%%)",
+                                                [PulselinePrefs formatBytes:vol.usedBytes],
+                                                [PulselinePrefs formatBytes:vol.totalBytes],
+                                                vol.usedPercent]]];
+            }
+        }
+        [_rootStack addArrangedSubview:[self makeSectionCard:@"disk"
+                                                       title:L(@"Disk")
+                                                       value:val
+                                                  valueColor:[NSColor labelColor]
+                                                     history:@[]
+                                                    maxValue:100.0
+                                                   lineColor:[NSColor systemTealColor]
                                                  detailViews:det]];
     }
 
@@ -400,11 +455,13 @@
     if (!btn) return;
 
     BOOL showCPU = [PulselinePrefs showCPUInMenu];
+    BOOL showGPU = [PulselinePrefs showGPUInMenu] && snapshot.gpu && snapshot.gpu.available;
     BOOL showRAM = [PulselinePrefs showRAMInMenu];
     BOOL showNet = [PulselinePrefs showNetworkInMenu];
+    BOOL showDisk = [PulselinePrefs showDiskInMenu];
     PulselineMenuDisplayStyle style = [PulselinePrefs menuDisplayStyle];
 
-    if (!snapshot || (!showCPU && !showRAM && !showNet)) {
+    if (!snapshot || (!showCPU && !showGPU && !showRAM && !showNet && !showDisk)) {
         if (![_lastRenderSignature isEqualToString:@"ICON"]) {
             _lastRenderSignature = @"ICON";
             NSImage *img = [NSImage imageWithSystemSymbolName:@"waveform.path.ecg" accessibilityDescription:@"Pulseline"];
@@ -418,9 +475,10 @@
 
     if (style == PulselineMenuDisplayStyleMiniChart) {
         NSInteger cpuRounded = snapshot.cpu ? llround(snapshot.cpu.totalPercent) : -1;
+        NSInteger gpuRounded = (showGPU && snapshot.gpu) ? llround(snapshot.gpu.utilizationPercent) : -1;
         NSInteger ramRounded = snapshot.memory ? llround(snapshot.memory.usedPercent) : -1;
         NSInteger netRounded = snapshot.network ? llround(snapshot.network.downBytesPerSec / 1024.0) : -1;
-        NSString *sig = [NSString stringWithFormat:@"CHART:%d:%ld:%d:%ld:%d:%ld", showCPU, (long)cpuRounded, showRAM, (long)ramRounded, showNet, (long)netRounded];
+        NSString *sig = [NSString stringWithFormat:@"CHART:%d:%ld:%d:%ld:%d:%ld:%d:%ld", showCPU, (long)cpuRounded, showGPU, (long)gpuRounded, showRAM, (long)ramRounded, showNet, (long)netRounded];
         if ([_lastRenderSignature isEqualToString:sig]) return;
         _lastRenderSignature = sig;
 
@@ -430,6 +488,11 @@
             NSColor *c = [self colorForPercent:snapshot.cpu.totalPercent];
             if (c) anyAlert = YES;
             [charts addObject:PulselineMakeMiniChartImage(snapshot.cpuHistory ?: @[], 100.0, NSMakeSize(28, 18), c)];
+        }
+        if (showGPU && snapshot.gpu) {
+            NSColor *c = [self colorForPercent:snapshot.gpu.utilizationPercent];
+            if (c) anyAlert = YES;
+            [charts addObject:PulselineMakeMiniChartImage(snapshot.gpuHistory ?: @[], 100.0, NSMakeSize(28, 18), c)];
         }
         if (showRAM && snapshot.memory) {
             NSColor *c = [self colorForPercent:snapshot.memory.usedPercent];
@@ -464,11 +527,21 @@
             [botParts addObject:[NSString stringWithFormat:@"%2.0f%%", snapshot.cpu.totalPercent]];
             alertCol = [self colorForPercent:snapshot.cpu.totalPercent];
         }
+        if (showGPU && snapshot.gpu) {
+            [topParts addObject:@"GPU"];
+            [botParts addObject:[NSString stringWithFormat:@"%2.0f%%", snapshot.gpu.utilizationPercent]];
+            NSColor *gc = [self colorForPercent:snapshot.gpu.utilizationPercent];
+            if (gc == [NSColor systemRedColor] || (!alertCol && gc)) alertCol = gc;
+        }
         if (showRAM && snapshot.memory) {
             [topParts addObject:@"RAM"];
             [botParts addObject:[NSString stringWithFormat:@"%2.0f%%", snapshot.memory.usedPercent]];
             NSColor *rc = [self colorForPercent:snapshot.memory.usedPercent];
             if (rc == [NSColor systemRedColor] || (!alertCol && rc)) alertCol = rc;
+        }
+        if (showDisk && snapshot.disk) {
+            [topParts addObject:@"DSK"];
+            [botParts addObject:[NSString stringWithFormat:@"%2.0f%%", snapshot.disk.rootUsedPercent]];
         }
         if (showNet && snapshot.network) {
             [topParts addObject:[NSString stringWithFormat:@"↓%@", [PulselinePrefs formatRateFixedWidth:snapshot.network.downBytesPerSec]]];
@@ -504,10 +577,18 @@
         [parts addObject:[NSString stringWithFormat:@"CPU %.0f%%", snapshot.cpu.totalPercent]];
         alertCol = [self colorForPercent:snapshot.cpu.totalPercent];
     }
+    if (showGPU && snapshot.gpu) {
+        [parts addObject:[NSString stringWithFormat:@"GPU %.0f%%", snapshot.gpu.utilizationPercent]];
+        NSColor *gc = [self colorForPercent:snapshot.gpu.utilizationPercent];
+        if (gc == [NSColor systemRedColor] || (!alertCol && gc)) alertCol = gc;
+    }
     if (showRAM && snapshot.memory) {
         [parts addObject:[NSString stringWithFormat:@"RAM %.0f%%", snapshot.memory.usedPercent]];
         NSColor *rc = [self colorForPercent:snapshot.memory.usedPercent];
         if (rc == [NSColor systemRedColor] || (!alertCol && rc)) alertCol = rc;
+    }
+    if (showDisk && snapshot.disk) {
+        [parts addObject:[NSString stringWithFormat:@"Disk %.0f%%", snapshot.disk.rootUsedPercent]];
     }
     if (showNet && snapshot.network) {
         [parts addObject:[NSString stringWithFormat:@"↓%@ ↑%@",

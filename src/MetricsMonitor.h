@@ -2,6 +2,8 @@
 #import "CPUMetrics.h"
 #import "MemoryMetrics.h"
 #import "NetworkMetrics.h"
+#import "DiskMetrics.h"
+#import "GPUMetrics.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -11,8 +13,11 @@ extern NSString * const PulselineMetricsDidUpdateNotification;
 @property (nonatomic, strong, nullable) CPUReading *cpu;
 @property (nonatomic, strong, nullable) MemoryReading *memory;
 @property (nonatomic, strong, nullable) NetworkReading *network;
+@property (nonatomic, strong, nullable) DiskReading *disk;
+@property (nonatomic, strong, nullable) GPUReading *gpu;
 @property (nonatomic, copy) NSArray<NSNumber *> *cpuHistory;
 @property (nonatomic, copy) NSArray<NSNumber *> *ramHistory;
+@property (nonatomic, copy) NSArray<NSNumber *> *gpuHistory;
 @property (nonatomic, copy) NSArray<NSNumber *> *netDownHistory;
 @property (nonatomic, copy) NSArray<NSNumber *> *netUpHistory;
 @end

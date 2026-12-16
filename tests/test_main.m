@@ -2,6 +2,8 @@
 #import "CPUMetrics.h"
 #import "MemoryMetrics.h"
 #import "NetworkMetrics.h"
+#import "DiskMetrics.h"
+#import "GPUMetrics.h"
 #import "RingBuffer.h"
 #import "Prefs.h"
 #include <math.h>
@@ -101,6 +103,24 @@ static void testNetwork(void) {
     [ud setBool:prevBits forKey:PulselineNetworkUseBitsKey];
 }
 
+static void testDiskAndGPU(void) {
+    PulselineDiskThroughput tp = PulselineComputeDiskThroughput(10000, 20000, 10000 + 4096000, 20000 + 1024000, 2.0);
+    CHECK(tp.deltaReadBytes == 4096000 && tp.deltaWriteBytes == 1024000, "disk delta");
+    CHECK_NEAR(tp.readBytesPerSec, 2048000.0, 1.0, "disk read/s");
+    CHECK_NEAR(tp.writeBytesPerSec, 512000.0, 1.0, "disk write/s");
+
+    PulselineDiskThroughput resetTp = PulselineComputeDiskThroughput(50000, 50000, 100, 100, 2.0);
+    CHECK(resetTp.deltaReadBytes == 0 && resetTp.deltaWriteBytes == 0, "disk reset guard");
+
+    double util = 0;
+    uint64_t mem = 0;
+    NSDictionary *gpuDict = @{@"Device Utilization %": @37, @"In use system memory": @1073741824ULL};
+    CHECK(PulselineParseGPUPerformanceStats(gpuDict, &util, &mem), "GPU parse ok");
+    CHECK_NEAR(util, 37.0, 0.01, "GPU util 37%");
+    CHECK(mem == 1073741824ULL, "GPU mem 1 GB");
+    CHECK(!PulselineParseGPUPerformanceStats(@{}, &util, &mem), "GPU empty dict returns NO");
+}
+
 static void testHardware(void) {
     CPUMetrics *cm = [[CPUMetrics alloc] init];
     [cm sample];
@@ -117,6 +137,10 @@ static void testHardware(void) {
     usleep(200000);
     NetworkReading *net = [nm sample];
     CHECK(net != nil && net.downBytesPerSec >= 0.0 && net.upBytesPerSec >= 0.0, "Hardware Network reading valid");
+
+    DiskMetrics *dm = [[DiskMetrics alloc] init];
+    DiskReading *disk = [dm sample];
+    CHECK(disk != nil && disk.rootTotalBytes > 0 && disk.volumes.count > 0, "Hardware Disk reading valid");
 }
 
 int main(int argc, const char *argv[]) {
@@ -126,6 +150,7 @@ int main(int argc, const char *argv[]) {
         testMemory();
         testRingBuffer();
         testNetwork();
+        testDiskAndGPU();
         if (!unitOnly) {
             testHardware();
         }

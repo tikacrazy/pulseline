@@ -2,6 +2,8 @@
 #import "CPUMetrics.h"
 #import "MemoryMetrics.h"
 #import "NetworkMetrics.h"
+#import "DiskMetrics.h"
+#import "GPUMetrics.h"
 #include <unistd.h>
 
 static NSString *FmtGB(uint64_t bytes) {
@@ -13,15 +15,20 @@ int main(int argc, const char *argv[]) {
         CPUMetrics *cpuMetrics = [[CPUMetrics alloc] init];
         MemoryMetrics *memMetrics = [[MemoryMetrics alloc] init];
         NetworkMetrics *netMetrics = [[NetworkMetrics alloc] init];
+        DiskMetrics *diskMetrics = [[DiskMetrics alloc] init];
+        GPUMetrics *gpuMetrics = [[GPUMetrics alloc] init];
 
         // First sample establishes baseline for delta metrics
         [cpuMetrics sample];
         [netMetrics sample];
+        [diskMetrics sample];
         sleep(2);
 
         CPUReading *cpu = [cpuMetrics sample];
         MemoryReading *mem = [memMetrics sample];
         NetworkReading *net = [netMetrics sample];
+        DiskReading *disk = [diskMetrics sample];
+        GPUReading *gpu = [gpuMetrics sample];
 
         printf("=== CPU ===\n");
         if (cpu) {
@@ -71,6 +78,29 @@ int main(int argc, const char *argv[]) {
                    net.sessionDownBytes, net.sessionUpBytes);
         } else {
             printf("  N/A\n");
+        }
+
+        printf("\n=== DISK ===\n");
+        if (disk) {
+            printf("  Throughput: Read %.1f KB/s  Write %.1f KB/s\n",
+                   disk.readBytesPerSec / 1024.0, disk.writeBytesPerSec / 1024.0);
+            for (DiskVolumeInfo *v in disk.volumes) {
+                printf("  Volume %-16s (%s): %s / %s (%.1f%% used, %s free)\n",
+                       v.name.UTF8String, v.mountPoint.UTF8String,
+                       FmtGB(v.usedBytes).UTF8String, FmtGB(v.totalBytes).UTF8String,
+                       v.usedPercent, FmtGB(v.freeBytes).UTF8String);
+            }
+        } else {
+            printf("  N/A\n");
+        }
+
+        printf("\n=== GPU ===\n");
+        if (gpu && gpu.available) {
+            printf("  Model:      %s\n", gpu.modelName ? gpu.modelName.UTF8String : "Apple GPU");
+            printf("  Util:       %.1f%%  (in-use mem %s)\n",
+                   gpu.utilizationPercent, FmtGB(gpu.inUseMemoryBytes).UTF8String);
+        } else {
+            printf("  Unavailable (hidden in UI)\n");
         }
     }
     return 0;

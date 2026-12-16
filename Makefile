@@ -47,20 +47,20 @@ version:
 
 probe:
 	@mkdir -p $(BUILD_DIR)
-	@clang -fobjc-arc -O2 -Wall -mmacosx-version-min=14.0 -framework Foundation -framework SystemConfiguration -Isrc -Isrc/Metrics \
-		scripts/probe.m src/Metrics/CPUMetrics.m src/Metrics/MemoryMetrics.m src/Metrics/NetworkMetrics.m -o $(BUILD_DIR)/probe
+	@clang -fobjc-arc -O2 -Wall -mmacosx-version-min=14.0 -framework Foundation -framework SystemConfiguration -framework IOKit -Isrc -Isrc/Metrics \
+		scripts/probe.m src/Metrics/CPUMetrics.m src/Metrics/MemoryMetrics.m src/Metrics/NetworkMetrics.m src/Metrics/DiskMetrics.m src/Metrics/GPUMetrics.m -o $(BUILD_DIR)/probe
 	@$(BUILD_DIR)/probe
 
 test:
 	@mkdir -p $(BUILD_DIR)
-	@clang -fobjc-arc -O2 -Wall -mmacosx-version-min=14.0 -framework Cocoa -framework SystemConfiguration -Isrc -Isrc/Metrics \
-		tests/test_main.m src/Metrics/CPUMetrics.m src/Metrics/MemoryMetrics.m src/Metrics/NetworkMetrics.m src/RingBuffer.m src/Prefs.m -o $(BUILD_DIR)/test_runner
+	@clang -fobjc-arc -O2 -Wall -mmacosx-version-min=14.0 -framework Cocoa -framework SystemConfiguration -framework IOKit -Isrc -Isrc/Metrics \
+		tests/test_main.m src/Metrics/CPUMetrics.m src/Metrics/MemoryMetrics.m src/Metrics/NetworkMetrics.m src/Metrics/DiskMetrics.m src/Metrics/GPUMetrics.m src/RingBuffer.m src/Prefs.m -o $(BUILD_DIR)/test_runner
 	@$(BUILD_DIR)/test_runner
 
 test-unit:
 	@mkdir -p $(BUILD_DIR)
-	@clang -fobjc-arc -O2 -Wall -mmacosx-version-min=14.0 -framework Cocoa -framework SystemConfiguration -Isrc -Isrc/Metrics \
-		tests/test_main.m src/Metrics/CPUMetrics.m src/Metrics/MemoryMetrics.m src/Metrics/NetworkMetrics.m src/RingBuffer.m src/Prefs.m -o $(BUILD_DIR)/test_runner
+	@clang -fobjc-arc -O2 -Wall -mmacosx-version-min=14.0 -framework Cocoa -framework SystemConfiguration -framework IOKit -Isrc -Isrc/Metrics \
+		tests/test_main.m src/Metrics/CPUMetrics.m src/Metrics/MemoryMetrics.m src/Metrics/NetworkMetrics.m src/Metrics/DiskMetrics.m src/Metrics/GPUMetrics.m src/RingBuffer.m src/Prefs.m -o $(BUILD_DIR)/test_runner
 	@$(BUILD_DIR)/test_runner --unit-only
 
 help:
