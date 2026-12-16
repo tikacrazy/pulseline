@@ -46,13 +46,22 @@ version:
 	@echo $(VERSION)
 
 probe:
-	@echo "probe will be added in L1"
+	@mkdir -p $(BUILD_DIR)
+	@clang -fobjc-arc -O2 -Wall -mmacosx-version-min=14.0 -framework Foundation -Isrc -Isrc/Metrics \
+		scripts/probe.m src/Metrics/CPUMetrics.m src/Metrics/MemoryMetrics.m -o $(BUILD_DIR)/probe
+	@$(BUILD_DIR)/probe
 
 test:
-	@echo "tests will be added in L1"
+	@mkdir -p $(BUILD_DIR)
+	@clang -fobjc-arc -O2 -Wall -mmacosx-version-min=14.0 -framework Foundation -Isrc -Isrc/Metrics \
+		tests/test_main.m src/Metrics/CPUMetrics.m src/Metrics/MemoryMetrics.m -o $(BUILD_DIR)/test_runner
+	@$(BUILD_DIR)/test_runner
 
 test-unit:
-	@echo "unit tests will be added in L1"
+	@mkdir -p $(BUILD_DIR)
+	@clang -fobjc-arc -O2 -Wall -mmacosx-version-min=14.0 -framework Foundation -Isrc -Isrc/Metrics \
+		tests/test_main.m src/Metrics/CPUMetrics.m src/Metrics/MemoryMetrics.m -o $(BUILD_DIR)/test_runner
+	@$(BUILD_DIR)/test_runner --unit-only
 
 help:
 	@echo "make           Build $(APP_NAME).app into $(BUILD_DIR)/"
